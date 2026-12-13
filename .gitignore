@@ -24,6 +24,7 @@ pnr_state.json
 data/railcli_recents.json
 
 # Generated/debug artifacts
+.pages-build/
 data/Source/
 graphify-out/
 _status_preview.py

@@ -23,8 +23,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - name: Build static RailTools data
+        run: python scripts/build_railtools_pages.py --output-dir .pages-build
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: railtools-web
+          path: .pages-build
       - id: deployment
         uses: actions/deploy-pages@v4

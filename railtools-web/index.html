@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="rail-api-base" content="">
+  <meta name="rail-data-base" content="data/">
   <title>RailTools · Fare, Refund &amp; PNR</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -142,13 +143,14 @@
           </div>
           <div id="recentPnrChips" class="chip-row"></div>
         </form>
-        <div id="pnr-result" class="result" data-empty="Your booking card shows up here, with passenger berths and quick links to fare and refund."></div>
+        <div id="pnr-result" class="result" data-empty="Live PNR lookup needs a separate API. Fare and refund estimates work directly on GitHub Pages."></div>
       </div>
     </section>
   </main>
 
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="select.js"></script>
+  <script src="static-api.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

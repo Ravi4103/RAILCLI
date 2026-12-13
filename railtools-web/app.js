@@ -3,10 +3,12 @@
 
   const configured = (document.querySelector('meta[name="rail-api-base"]')?.content || "").trim().replace(/\/+$/, "");
   const API = configured || (location.protocol === "file:" ? "http://127.0.0.1:8765" : "");
+  const STATIC = window.RailToolsStatic.createStaticApi({
+    baseURL: new URL(document.querySelector('meta[name="rail-data-base"]')?.content || "data/", document.baseURI)
+  });
   const state = {
     trains: [],
     catalogLoaded: false,
-    stations: new Map(),
     fareRoute: null,
     refundRoute: null,
     loadedTrain: { fare: "", refund: "" }
@@ -80,13 +82,13 @@
     try {
       response = await fetch(url, { headers: { Accept: "application/json" } });
     } catch {
-      throw new Error(`Cannot reach ${url.origin}. Is live_server.py running on that port?`);
+      throw new Error(`Cannot reach the PNR API at ${url.origin}. Check the rail-api-base setting.`);
     }
     const raw = await response.text();
     let data = null;
     try { data = JSON.parse(raw); } catch { /* not JSON */ }
     if (data === null) {
-      throw new Error(`${url.origin}${url.pathname} returned ${response.status} but not JSON. This address is a plain file server, not live_server.py. Check the rail-api-base port in index.html.`);
+      throw new Error(`${url.origin}${url.pathname} returned ${response.status} but not JSON. Check that rail-api-base points to a running PNR API.`);
     }
     if (!response.ok || data.error) {
       throw new Error(data.error || `Request failed (${response.status})`);
@@ -116,7 +118,7 @@
 
   async function loadCatalog() {
     try {
-      const catalog = await api("/api/catalog");
+      const catalog = await STATIC.loadCatalog();
       state.trains = (catalog.trains || [])
         .map((train) => {
           const number = extractTrainNumber(train.n || train.train_number);
@@ -129,7 +131,6 @@
           };
         })
         .filter((train) => train.number);
-      (catalog.stations || []).forEach((station) => state.stations.set(station.code, station));
       state.catalogLoaded = true;
       state.surcharges = catalog.surcharges || null;
       ["fare", "refund"].forEach((k) => syncPay(k));
@@ -322,7 +323,8 @@
     }
 
     try {
-      const data = await api("/api/train", { number });
+      const data = await STATIC.loadTrain(number);
+      if (!data) throw new Error(`Train ${number} not found in the static timetable data.`);
       const route = routeStations(data);
       state[routeKey] = route;
       state.loadedTrain[kind] = number;
@@ -571,8 +573,7 @@
     </article>`;
   }
 
-  /* Payment options: same tiers and rules as the full app in live_server's web folder.
-     Gateway availability and rates come from the server's surcharges.json via /api/catalog. */
+  /* Payment options and rates are loaded from the static fare configuration. */
   const PAY_TYPES = [["upi","BHIM / UPI"],["upi_cc","UPI via RuPay credit card"],["upi_cl","UPI credit line"],["credit","Credit card"],["debit","Debit card"],["rupay","RuPay debit card"],["net_banking","Net banking"],["wallet","Mobile wallet"],["autopay","IRCTC iPay AutoPay"],["international","International card"],["irctc_ewallet","IRCTC eWallet"]];
   const TIER_METHODS = {
     2: ["upi", "upi_cc", "upi_cl"],
@@ -628,7 +629,7 @@
 
     result.innerHTML = `<div class="result-card loading">Calculating fare…</div>`;
     try {
-      const data = await api("/api/fare", {
+      const data = await STATIC.calculateFare({
         train,
         from: $("fare-from").value,
         to: $("fare-to").value,
@@ -641,6 +642,7 @@
         adults,
         children
       });
+      if (data.error) throw new Error(data.error);
       renderFareStatement(result, data, train, adults, children, selectedOptionLabel(paymentSelect));
     } catch (error) {
       result.innerHTML = `<div class="result-card error">${esc(error.message)}</div>`;
@@ -662,7 +664,7 @@
 
     result.innerHTML = `<div class="result-card loading">Calculating refund…</div>`;
     try {
-      const data = await api("/api/refund", {
+      const data = await STATIC.calculateRefund({
         train,
         from: $("refund-from").value,
         to: $("refund-to").value,
@@ -675,6 +677,7 @@
         pmode: $("refund-pmode").value,
         gateway: $("refund-gateway").value
       });
+      if (data.error) throw new Error(data.error);
       renderRefundStatement(result, data, train, hrs, pax);
     } catch (error) {
       result.innerHTML = `<div class="result-card error">${esc(error.message)}</div>`;
@@ -822,6 +825,9 @@
 
     result.innerHTML = `<div class="result-card loading">Fetching PNR status…</div>`;
     try {
+      if (!API) {
+        throw new Error("Live PNR lookup needs a separately hosted API. GitHub Pages supports the static fare and refund tools only.");
+      }
       const data = await api("/api/pnr", { pnr });
       if (!data.found) throw new Error(data.error || "PNR not found or flushed.");
       saveRecentPnr(pnr);

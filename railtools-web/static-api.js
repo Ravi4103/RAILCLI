@@ -1,0 +1,490 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  root.RailToolsStatic = api;
+})(typeof globalThis === "undefined" ? this : globalThis, function () {
+  "use strict";
+
+  const AC_CLASSES = new Set(["1A", "2A", "3A", "3E", "CC", "EC", "EA", "EV"]);
+  const CLASS_ALIASES = { UG: "GS", CC2: "CC", CC3: "CC", CC4: "CC", EC2: "EC", EC3: "EC", EC4: "EC" };
+  const SUPERFAST_CATEGORIES = new Set([
+    "Superfast", "Vande Bharat", "Shatabdi", "Jan Shatabdi",
+    "Rajdhani", "Duronto", "Humsafar", "Garib Rath"
+  ]);
+  const SL_MIN_200_TABLES = new Set(["Mail_Express_NonAC", "Ordinary_NonSuburban", "Amrit_Bharat"]);
+  const BEYOND_5000_PER_50KM = {
+    Ordinary_NonSuburban: { "2S": 6, SL: 9, FC: 41 },
+    Mail_Express_NonAC: { "2S": 10, SL: 14, FC: 46 },
+    Mail_Express_AC: { CC: 29, "3E": 33, "3A": 34, FC: 46, "2A": 49, "1A": 82 }
+  };
+
+  function pyRound(value, digits = 0) {
+    const scale = 10 ** digits;
+    const scaled = Number(value) * scale;
+    const sign = scaled < 0 ? -1 : 1;
+    const absolute = Math.abs(scaled);
+    const lower = Math.floor(absolute);
+    const fraction = absolute - lower;
+    const rounded = Math.abs(fraction - 0.5) < 1e-10
+      ? (lower % 2 === 0 ? lower : lower + 1)
+      : Math.floor(absolute + 0.5);
+    return sign * rounded / scale;
+  }
+
+  function classAlias(code) {
+    return CLASS_ALIASES[code] || code;
+  }
+
+  function peakSeason(date) {
+    if (!date) return null;
+    let month;
+    let day;
+    let match = String(date).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (match) {
+      month = Number(match[2]);
+      day = Number(match[3]);
+    } else {
+      match = String(date).match(/^(\d{2})-(\d{2})-\d{4}$/);
+      if (match) {
+        month = Number(match[2]);
+        day = Number(match[1]);
+      } else {
+        const parsed = new Date(date);
+        if (Number.isNaN(parsed.getTime())) return null;
+        month = parsed.getMonth() + 1;
+        day = parsed.getDate();
+      }
+    }
+    if (month === 4 && day >= 1 || month > 4 && month < 8 || month === 7 && day <= 31) return true;
+    if (month === 9 && day >= 1 || month > 9 || month === 1 && day <= 31) return true;
+    return false;
+  }
+
+  function createFareEngine({ fareRates, surcharges, tatkalRules, getTrain }) {
+    function fareTable(category, trainName, classCode) {
+      const name = String(trainName || "").toUpperCase();
+      const cls = classAlias(classCode);
+      const isAc = AC_CLASSES.has(cls);
+      if (classCode === "EV") return "AC_Vistadome";
+      if (classCode === "EA") return "Executive";
+      if (category === "Amrit Bharat" || name.includes("AMRIT BHARAT") || name.includes("AMRITBHARAT")) {
+        return isAc ? "Mail_Express_AC" : "Amrit_Bharat";
+      }
+      if (category === "Namo Bharat RRTS" || name.includes("NAMO BHARAT")) return "Namo_Bharat_RRTS";
+      if (category === "Rajdhani") return name.includes("TEJAS") ? "Tejas_Rajdhani" : "Rajdhani";
+      if ((name.includes("TEJAS") || name.includes("GATIMAAN")) && ["CC", "EC"].includes(cls)) return "Shatabdi_Vande";
+      if (name.includes("YUVA") && cls === "CC") return "Yuva";
+      if (name.includes("MAHAMANA")) return "Mahamana";
+      if (name.includes("ANTYODAYA") && ["2S", "GS"].includes(cls)) return "Antyodaya";
+      if (category === "Vande Bharat") return "Shatabdi_Vande";
+      if (category === "Duronto") return "Duronto";
+      if (category === "Shatabdi") return "Shatabdi_Vande";
+      if (category === "Jan Shatabdi") return "Jan_Shatabdi";
+      if (category === "Humsafar") return "Humsafar";
+      if (category === "Garib Rath") return "Garib_Rath";
+      if (category === "Passenger/Local") return "Ordinary_NonSuburban";
+      return isAc ? "Mail_Express_AC" : "Mail_Express_NonAC";
+    }
+
+    function effectiveFareClass(tableName, category, trainName, classCode) {
+      const name = String(trainName || "").toUpperCase();
+      if (tableName === "Executive" && classCode === "EA") return "EC";
+      if (tableName === "Garib_Rath" && classCode === "3E") return "3A";
+      if (tableName === "Shatabdi_Vande") {
+        if (name.includes("TEJAS")) return ({ CC: "CC2", EC: "EC2" })[classCode] || classCode;
+        if (category === "Vande Bharat" || name.includes("VANDE BHARAT")) {
+          return ({ CC: "CC3", EC: "EC3" })[classCode] || classCode;
+        }
+        if (name.includes("GATIMAAN")) return ({ CC: "CC4", EC: "EC4" })[classCode] || classCode;
+      }
+      if (tableName === "Namo_Bharat_RRTS" && ["GS", "UG"].includes(classCode)) return "CC";
+      if (["Antyodaya", "Ordinary_NonSuburban", "Mail_Express_NonAC", "Amrit_Bharat", "Mahamana"].includes(tableName)
+        && ["GS", "UG"].includes(classCode)) return "2S";
+      return classCode;
+    }
+
+    function effectiveDistance(tableName, classCode, distance) {
+      return SL_MIN_200_TABLES.has(tableName) && classAlias(classCode) === "SL" && distance < 200 ? 200 : distance;
+    }
+
+    function baseFare(tableName, classCode, distance, isPeak = null) {
+      const table = fareRates[tableName] || {};
+      const slabs = Object.entries(table)
+        .map(([key, fares]) => {
+          const [start, end] = key.split("-").map(Number);
+          return { start, end, fares };
+        })
+        .sort((a, b) => a.start - b.start || (a.end - a.start) - (b.end - b.start));
+      if (!slabs.length) return null;
+
+      let slab = null;
+      for (const candidate of slabs) {
+        if (candidate.start <= distance) slab = candidate;
+        else break;
+      }
+      if (!slab) slab = slabs.find((candidate) => candidate.start > distance) || null;
+      if (!slab) return null;
+
+      const cls = classAlias(classCode);
+      let fare;
+      if (Object.hasOwn(slab.fares, classCode)) fare = slab.fares[classCode];
+      else if (isPeak === true && Object.hasOwn(slab.fares, `${cls}_Peak`)) fare = slab.fares[`${cls}_Peak`];
+      else if (isPeak === false && Object.hasOwn(slab.fares, `${cls}_Lean`)) fare = slab.fares[`${cls}_Lean`];
+      else if (isPeak === null && Object.hasOwn(slab.fares, `${cls}_Peak`)) fare = slab.fares[`${cls}_Peak`];
+      else if (isPeak === null && Object.hasOwn(slab.fares, `${cls}_Lean`)) fare = slab.fares[`${cls}_Lean`];
+      else if (Object.hasOwn(slab.fares, cls)) fare = slab.fares[cls];
+      else if (cls !== classCode && Object.hasOwn(slab.fares, classCode)) fare = slab.fares[classCode];
+      if (fare == null) return null;
+
+      const extraRate = distance > 5000 ? (BEYOND_5000_PER_50KM[tableName]?.[cls] || 0) : 0;
+      if (extraRate) fare += Math.ceil((distance - 5000) / 50) * extraRate;
+      return fare;
+    }
+
+    function tatkalCharge(base, classCode, quota) {
+      if (!["TATKAL", "PREMIUM_TATKAL", "PT"].includes(quota)) return 0;
+      const cls = classAlias(classCode);
+      const rules = tatkalRules.regular_tatkal;
+      if (!Object.hasOwn(rules.minimum_distance_km || {}, cls)) return 0;
+      const rate = (rules.charge_percentage[cls] ?? rules.charge_percentage.default ?? 30) / 100;
+      let raw = pyRound(base * rate);
+      const minMax = rules.min_max_charges[cls];
+      if (minMax) raw = Math.max(minMax.min, Math.min(raw, minMax.max));
+      if (["PREMIUM_TATKAL", "PT"].includes(quota)) {
+        raw = pyRound(raw * tatkalRules.premium_tatkal.base_multiplier);
+        const cap = pyRound(base * (tatkalRules.premium_tatkal.maximum_cap_multiplier - 1));
+        raw = Math.min(raw, cap);
+      }
+      return raw;
+    }
+
+    function surchargeBreakdown(classCode, category, paymentMethod, gateway, paymentMode) {
+      const cls = classAlias(classCode);
+      const ac = AC_CLASSES.has(cls);
+      const reservationFee = surcharges.reservation_fee.rules[cls] ?? surcharges.reservation_fee.rules.default ?? 40;
+      const feeOptions = surcharges.convenience_fee.e_ticket;
+      const paymentModeNumber = paymentMode == null ? null : Number(paymentMode);
+      const feeSection = paymentModeNumber === 2 ? feeOptions.upi_bhim
+        : paymentModeNumber === 1 ? feeOptions.regular
+          : ["upi", "bhim", "rupay"].includes(String(paymentMethod || "").toLowerCase())
+            ? feeOptions.upi_bhim : feeOptions.regular;
+      const convenienceFee = feeSection[ac ? "ac" : "non_ac"] || 0;
+      const convenienceFeeGst = pyRound(convenienceFee * 0.18, 2);
+      const superfastSurcharge = SUPERFAST_CATEGORIES.has(category)
+        ? (surcharges.superfast_surcharge[cls] ?? surcharges.superfast_surcharge.default ?? 0)
+        : 0;
+
+      const gatewayTable = surcharges.payment_gateway_charges;
+      const selectedGateway = gateway || gatewayTable._default_gateway || "irctc_ipay";
+      const gatewayCharges = gatewayTable._gateways[selectedGateway] || {};
+      const methodKey = ({
+        upi: "upi", bhim: "upi", rupay: "rupay_debit", rupay_debit: "rupay_debit",
+        debit: "domestic_debit_up_to_2000", credit: "domestic_credit", domestic_credit: "domestic_credit",
+        net_banking: "net_banking", netbanking: "net_banking", international: "international_cards",
+        international_cards: "international_cards", wallet: "wallets", wallets: "wallets",
+        autopay: "autopay", upi_cc: "upi_cc", upi_cl: "upi_cl",
+        irctc_ewallet: "irctc_ewallet", ewallet: "irctc_ewallet"
+      })[String(paymentMethod || "upi").toLowerCase()] || "upi";
+
+      let chargeValue = gatewayCharges[methodKey];
+      if (chargeValue == null && selectedGateway !== gatewayTable._default_gateway) {
+        chargeValue = gatewayTable._gateways[gatewayTable._default_gateway]?.[methodKey];
+      }
+      const isPercent = !(chargeValue && typeof chargeValue === "object" && chargeValue.type === "flat");
+      const charge = chargeValue && typeof chargeValue === "object" ? Number(chargeValue.amount) : Number(chargeValue || 0);
+      return {
+        reservation_fee: reservationFee,
+        convenience_fee: convenienceFee,
+        convenience_fee_gst: convenienceFeeGst,
+        superfast_surcharge: superfastSurcharge,
+        pg_charge: Number.isFinite(charge) ? charge : 0,
+        pg_gst: charge > 0 ? pyRound(charge * 0.18, 2) : 0,
+        pg_is_percent: isPercent
+      };
+    }
+
+    function gst(base, tatkal, superfast, reservation, classCode) {
+      return AC_CLASSES.has(classAlias(classCode)) ? Math.ceil((base + tatkal + superfast + reservation) * 0.05) : 0;
+    }
+
+    async function calculateFare(params) {
+      const trainNumber = String(params.train || params.train_number || "");
+      const train = await getTrain(trainNumber);
+      if (!train) return { error: `Train ${trainNumber} not found` };
+
+      const classCode = String(params.class || "").trim().toUpperCase();
+      const quota = String(params.quota || "GN").trim().toUpperCase();
+      const category = train.category;
+      let peak = params.peak_season;
+      if (peak == null && category === "Suvidha" && ["1A", "2A"].includes(classAlias(classCode))) peak = false;
+      if (peak == null && params.date) peak = peakSeason(params.date);
+      if (peak === undefined) peak = null;
+
+      const route = train.route || [];
+      const from = String(params.from || "").trim().toUpperCase();
+      const to = String(params.to || "").trim().toUpperCase();
+      const fromStop = route.find((stop) => stop.station_code === from);
+      const toStop = route.find((stop) => stop.station_code === to);
+      if (!fromStop || !toStop) return { error: `Could not find distance between ${from} and ${to} for train ${trainNumber}` };
+      if (Number(toStop.distance_km) < Number(fromStop.distance_km)) {
+        return { error: `Invalid direction: ${from} (${fromStop.distance_km}km) comes after ${to} (${toStop.distance_km}km) on this route. Train ${trainNumber} runs from ${route[0]?.station_code || "?"} to ${route.at(-1)?.station_code || "?"}.` };
+      }
+      const distance = Number(toStop.distance_km) - Number(fromStop.distance_km);
+      const tableName = fareTable(category, train.train_name, classCode);
+      const effectiveClass = effectiveFareClass(tableName, category, train.train_name, classCode);
+      let chargeableDistance = effectiveDistance(tableName, classCode, distance);
+      if (["TATKAL", "PREMIUM_TATKAL", "PT"].includes(quota)) {
+        const minimumDistances = tatkalRules.regular_tatkal.minimum_distance_km || {};
+        const cls = classAlias(classCode);
+        if (!Object.hasOwn(minimumDistances, cls)) {
+          return { error: `Tatkal / Premium Tatkal quota is not available for class ${classCode}` };
+        }
+        const minimum = minimumDistances[cls];
+        if (minimum > 0 && chargeableDistance < minimum) {
+          const totalRoute = Number(route.at(-1)?.distance_km || 0);
+          chargeableDistance = totalRoute > 0 && totalRoute < minimum ? totalRoute : minimum;
+        }
+      }
+      const base = baseFare(tableName, effectiveClass, chargeableDistance, peak);
+      if (base == null) return { error: `No base fare found for class ${classCode} in table ${tableName} at distance ${distance}km` };
+
+      const hasPeakLean = ["1A", "2A"].includes(classAlias(classCode))
+        && category !== "Suvidha"
+        && ["Mail_Express_AC", "Rajdhani", "Tejas_Rajdhani", "Duronto"].includes(tableName);
+      const leanBase = hasPeakLean && peak == null ? baseFare(tableName, effectiveClass, chargeableDistance, false) : null;
+      const tatkal = tatkalCharge(base, classCode, quota);
+      const method = String(params.payment_method || "upi").toLowerCase();
+      const fees = surchargeBreakdown(classCode, category, method, params.gateway, params.pmode);
+      const adults = Math.max(1, Number(params.adults ?? params.num_adults ?? 1));
+      const children = Math.max(0, Number(params.children ?? params.num_children ?? 0));
+      const totalPax = adults + children;
+      const childFactor = ["TATKAL", "PREMIUM_TATKAL", "PT"].includes(quota) ? 1 : 0.5;
+      const childBase = pyRound(base * childFactor);
+      const sf = fees.superfast_surcharge;
+      const reservation = fees.reservation_fee;
+      const baseTotal = pyRound(adults * base + children * childBase, 2);
+      const tatkalTotal = totalPax * tatkal;
+      const superfastTotal = totalPax * sf;
+      const reservationTotal = totalPax * reservation;
+      const gstPer = gst(base, tatkal, sf, reservation, classCode);
+      const gstChild = gst(childBase, tatkal, sf, reservation, classCode);
+      const gstTotal = adults * gstPer + children * gstChild;
+      const rawSubtotal = baseTotal + tatkalTotal + superfastTotal + reservationTotal + gstTotal;
+      const roundedSubtotal = tableName === "Namo_Bharat_RRTS" ? pyRound(rawSubtotal, 2) : Math.ceil(rawSubtotal / 5) * 5;
+      const rounding = pyRound(roundedSubtotal - rawSubtotal, 2);
+      let pgCharge = fees.pg_charge;
+      if (fees.pg_is_percent) {
+        const pgBase = baseTotal + tatkalTotal + superfastTotal + reservationTotal + rounding + fees.convenience_fee;
+        pgCharge = pyRound(pgBase * pgCharge / 100);
+      }
+      const pgGst = pgCharge > 0 ? pyRound(pgCharge * 0.18, 2) : 0;
+      const total = pyRound(
+        roundedSubtotal + fees.convenience_fee + fees.convenience_fee_gst + pgCharge + pgGst,
+        2
+      );
+      return {
+        train_number: trainNumber,
+        train_name: train.train_name || "",
+        category,
+        from_station: from,
+        to_station: to,
+        class: classCode,
+        quota,
+        gateway: params.gateway || surcharges.payment_gateway_charges._default_gateway || "irctc_ipay",
+        payment_mode: params.pmode == null ? null : Number(params.pmode),
+        peak_season: peak,
+        has_peak_lean: hasPeakLean,
+        lean_base_fare: leanBase,
+        distance_km: distance,
+        chargeable_distance_km: chargeableDistance,
+        num_adults: adults,
+        num_children: children,
+        child_factor: childFactor,
+        base_fare: base,
+        tatkal_charge: tatkal,
+        superfast_surcharge: sf,
+        reservation_fee: reservation,
+        convenience_fee: fees.convenience_fee,
+        convenience_fee_gst: fees.convenience_fee_gst,
+        payment_gateway_charge: pgCharge,
+        payment_gateway_gst: pgGst,
+        gst_on_fare: gstPer,
+        rounding_adjustment: rounding,
+        base_total: baseTotal,
+        tatkal_total: tatkalTotal,
+        superfast_total: superfastTotal,
+        reservation_total: reservationTotal,
+        gst_on_fare_total: gstTotal,
+        total
+      };
+    }
+
+    function cancellation(base, classCode, hours, quota, status) {
+      const cls = classAlias(classCode);
+      if (["PREMIUM_TATKAL", "PT"].includes(quota)) {
+        return { charge: base, gst: 0, no_refund: true, note: "Premium Tatkal - no refund on any cancellation" };
+      }
+      if (quota === "TATKAL" && status === "confirmed") {
+        return { charge: base, gst: 0, no_refund: true, note: "Confirmed Tatkal - no refund" };
+      }
+      if (status === "rac" || status === "waitlisted") {
+        const charge = Math.min(60, base);
+        return { charge, gst: AC_CLASSES.has(cls) && charge > 0 ? Math.ceil(charge * 0.05) : 0, no_refund: false,
+          note: `${status === "rac" ? "RAC" : "Waitlisted"} ticket - Rs.60 clerkage per passenger` };
+      }
+      if (status === "confirmed") {
+        const flat = surcharges.cancellation.confirmed_ticket.flat_charge[cls] ?? 60;
+        if (hours == null || hours >= 72) {
+          const charge = Math.min(flat, base);
+          return { charge, gst: AC_CLASSES.has(cls) && charge > 0 ? Math.ceil(charge * 0.05) : 0, no_refund: false,
+            note: "Confirmed ticket - cancellation charge applied" };
+        }
+        if (hours >= 24) {
+          const charge = Math.min(Math.max(flat, Math.ceil(0.25 * base)), base);
+          return { charge, gst: AC_CLASSES.has(cls) && charge > 0 ? Math.ceil(charge * 0.05) : 0, no_refund: false,
+            note: "Confirmed ticket - cancellation charge applied" };
+        }
+        if (hours >= 8) {
+          const charge = Math.min(Math.max(flat, Math.ceil(0.5 * base)), base);
+          return { charge, gst: AC_CLASSES.has(cls) && charge > 0 ? Math.ceil(charge * 0.05) : 0, no_refund: false,
+            note: "Confirmed ticket - cancellation charge applied" };
+        }
+        return { charge: base, gst: 0, no_refund: true, note: "No refund - less than 8 hours before departure" };
+      }
+      return { charge: base, gst: 0, no_refund: true, note: "Unknown status/quota combination - full deduction" };
+    }
+
+    async function calculateRefund(params) {
+      const count = Math.max(1, Number(params.pax || 1));
+      const status = params.status === "waiting" ? "waitlisted" : String(params.status || "confirmed").toLowerCase();
+      const hours = params.hours == null || params.hours === "" ? null : Number(params.hours);
+      if (hours != null && (!Number.isFinite(hours) || hours < 0)) {
+        return { error: "Hours before departure must be a non-negative number." };
+      }
+      const fare = await calculateFare({
+        ...params,
+        adults: count,
+        children: 0
+      });
+      if (fare.error) return fare;
+
+      const cancel = hours == null ? null : cancellation(fare.base_fare, fare.class, hours, fare.quota, status);
+      const forfeited = {};
+      if (fare.quota === "TATKAL" && status === "confirmed") forfeited["Tatkal Charge"] = fare.tatkal_charge;
+      else if (["PREMIUM_TATKAL", "PT"].includes(fare.quota)) forfeited["Premium Tatkal Charge"] = fare.tatkal_charge;
+      const totalPaid = pyRound(fare.total, 2);
+      const totalPaidPerPax = pyRound(totalPaid / count, 2);
+      const nonRefundable = fare.convenience_fee + fare.convenience_fee_gst
+        + fare.payment_gateway_charge + fare.payment_gateway_gst;
+      const refundablePerPax = pyRound((totalPaid - nonRefundable) / count, 2);
+      const forfeitedTotal = Object.values(forfeited).reduce((sum, value) => sum + Number(value || 0), 0);
+      let cancellationCharge = cancel?.charge || 0;
+      let cancellationGst = cancel?.gst || 0;
+      let netPerPax;
+      if (cancel?.no_refund) {
+        cancellationCharge = pyRound(Math.max(0, refundablePerPax - forfeitedTotal), 2);
+        cancellationGst = 0;
+        netPerPax = 0;
+      } else {
+        netPerPax = pyRound(Math.max(0, refundablePerPax - cancellationCharge - cancellationGst - forfeitedTotal), 2);
+      }
+      return {
+        mode: "ticket",
+        train_number: fare.train_number,
+        train_name: fare.train_name,
+        category: fare.category,
+        from_station: fare.from_station,
+        to_station: fare.to_station,
+        distance_km: fare.distance_km,
+        class: fare.class,
+        quota: fare.quota,
+        status,
+        num_passengers: count,
+        cancellation_hours: hours,
+        breakdown: {
+          base_fare: fare.base_fare,
+          tatkal_charge: fare.tatkal_charge,
+          superfast_surcharge: fare.superfast_surcharge,
+          reservation_fee: fare.reservation_fee,
+          convenience_fee: fare.convenience_fee,
+          convenience_fee_gst: fare.convenience_fee_gst,
+          payment_gateway_charge: fare.payment_gateway_charge,
+          payment_gateway_gst: fare.payment_gateway_gst,
+          gst_on_fare: fare.gst_on_fare,
+          rounding_adjustment: fare.rounding_adjustment
+        },
+        non_refundable_fees: pyRound(nonRefundable, 2),
+        total_paid_per_pax: totalPaidPerPax,
+        total_paid: totalPaid,
+        forfeited_components: Object.keys(forfeited).length ? forfeited : null,
+        cancellation_charge_per_pax: cancellationCharge,
+        cancellation_gst_per_pax: cancellationGst,
+        cancellation_note: cancel?.note || "No cancellation",
+        no_refund: Boolean(cancel?.no_refund),
+        net_refund_per_pax: netPerPax,
+        net_refund_total: pyRound(netPerPax * count, 2)
+      };
+    }
+
+    return { calculateFare, calculateRefund };
+  }
+
+  function createStaticApi({ baseURL, fetchImpl = globalThis.fetch } = {}) {
+    const rootURL = baseURL || new URL("data/", globalThis.document?.baseURI || "http://localhost/");
+    let catalogPromise;
+    let configPromise;
+    const shardPromises = new Map();
+    let engine;
+
+    async function fetchJSON(relativePath) {
+      const response = await fetchImpl(new URL(relativePath, rootURL), { headers: { Accept: "application/json" } });
+      if (!response.ok) throw new Error(`Could not load static data (${response.status}): ${relativePath}`);
+      return response.json();
+    }
+
+    async function loadConfig() {
+      configPromise ||= fetchJSON("config.json");
+      const config = await configPromise;
+      if (!engine) {
+        engine = createFareEngine({
+          fareRates: config.fare_rates,
+          surcharges: config.surcharges,
+          tatkalRules: config.tatkal_rules,
+          getTrain: loadTrain
+        });
+      }
+      return config;
+    }
+
+    async function loadCatalog() {
+      catalogPromise ||= fetchJSON("train-index.json");
+      const [catalog, config] = await Promise.all([catalogPromise, loadConfig()]);
+      return { trains: catalog.trains || [], surcharges: config.surcharges };
+    }
+
+    async function loadTrain(number) {
+      const trainNumber = String(number);
+      const shard = trainNumber.slice(0, 2);
+      if (!shardPromises.has(shard)) {
+        shardPromises.set(shard, fetchJSON(`trains/${shard}.json`));
+      }
+      const trains = await shardPromises.get(shard);
+      return trains[trainNumber] || null;
+    }
+
+    return {
+      loadCatalog,
+      loadTrain,
+      async calculateFare(params) {
+        await loadConfig();
+        return engine.calculateFare(params);
+      },
+      async calculateRefund(params) {
+        await loadConfig();
+        return engine.calculateRefund(params);
+      }
+    };
+  }
+
+  return { createFareEngine, createStaticApi, pyRound };
+});
