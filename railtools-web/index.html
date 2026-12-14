@@ -64,7 +64,10 @@
             <div class="field"><span class="lbl">Payment gateway</span><select id="fare-gateway"><option value="irctc_ipay">IRCTC iPay</option></select></div>
           </div>
         </fieldset>
-        <button class="primary" type="submit">Calculate fare</button>
+        <div class="pnr-btns">
+          <button class="primary" type="submit">Calculate fare</button>
+          <button id="fare-reset" class="secondary-button" type="button">Reset</button>
+        </div>
       </form>
       <div id="fare-result" class="result" data-empty="Your fare ticket prints here. Pick a train, route and class to start."></div>
     </section>
@@ -112,7 +115,10 @@
             <div class="field"><span class="lbl">Payment gateway</span><select id="refund-gateway"><option value="irctc_ipay">IRCTC iPay</option></select></div>
           </div>
         </fieldset>
-        <button class="primary" type="submit">Calculate refund</button>
+        <div class="pnr-btns">
+          <button class="primary" type="submit">Calculate refund</button>
+          <button id="refund-reset" class="secondary-button" type="button">Reset</button>
+        </div>
       </form>
       <div id="refund-result" class="result" data-empty="Your refund slip prints here. Fill in the ticket and cancellation time."></div>
     </section>
