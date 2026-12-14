@@ -812,6 +812,152 @@
     return match ? match[1] : text;
   }
 
+  /* ---- Live PNR from ConfirmTKT, called straight from the browser (ported from pnr_lookup.py) ---- */
+  const CT_NOT_FOUND = /FLUSHED PNR|PNR NOT YET GENERATED|PNR NOT FOUND|INVALID PNR|NO PNR|NOT GENERATED/i;
+  const CT_WL = ["WL", "GNWL", "CKWL", "PQWL", "RLWL", "RSWL", "RLGN", "GNRS", "RQWL", "TQWL", "DPWL", "PANEL"];
+  const ctIsObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  const ctHas = (v) => (Array.isArray(v) ? v.length > 0 : Boolean(v));
+
+  function ctGet(obj, ...keys) {
+    if (!ctIsObj(obj)) return undefined;
+    for (const k of keys) if (obj[k] != null) return obj[k];
+    const lower = {};
+    for (const [k, v] of Object.entries(obj)) lower[k.toLowerCase()] = v;
+    for (const k of keys) if (lower[k.toLowerCase()] != null) return lower[k.toLowerCase()];
+    return undefined;
+  }
+
+  function ctClean(v) {
+    if (v == null) return null;
+    const s = String(v).replace(/\s+/g, " ").trim();
+    return !s || ["NULL", "NONE", "N/A", "NA", "-"].includes(s.toUpperCase()) ? null : s;
+  }
+
+  function ctKind(text) {
+    if (!text) return "UNKNOWN";
+    const t = String(text).toUpperCase().trim();
+    if (t.includes("CNF") || t.includes("CONFIRMED")) return "CNF";
+    if (/\bRAC\b/.test(t) || t.startsWith("RAC")) return "RAC";
+    if (t.includes("CANCEL") || /\bCAN\b/.test(t) || t.includes("REGRET")) return "CAN";
+    if (/\bWL\b/.test(t) || CT_WL.some((k) => t.includes(k)) || t.includes("WAITLIST") || t.includes("WAIT LIST")) return "WL";
+    return "UNKNOWN";
+  }
+
+  function ctStatus(text) {
+    const raw = String(text ?? "").replace(/\s+/g, " ").trim();
+    if (!raw) return "";
+    const kind = ctKind(raw);
+    const m = raw.match(/\d+/);
+    if (kind === "CNF") return "CNF";
+    if (kind === "RAC") {
+      const rac = raw.match(/^RAC\s*\/?\s*(\d+)$/i);
+      return rac ? `RAC ${rac[1]}` : "RAC";
+    }
+    if (kind === "WL") {
+      const slash = raw.match(/\/\s*WL\s*\/?\s*(\d+)/i);
+      const wl = raw.match(/\bWL\s*\/?\s*(\d+)/i);
+      const num = slash ? slash[1] : wl ? wl[1] : m ? m[0] : null;
+      return num ? `WL ${num}` : "WL";
+    }
+    if (kind === "CAN") return "CAN";
+    return raw;
+  }
+
+  function ctStation(code, name) {
+    const c = ctClean(code);
+    const n = ctClean(name);
+    if (c && n) return `${c.toUpperCase()} | ${n}`;
+    return c ? c.toUpperCase() : n;
+  }
+
+  function ctNode(payload) {
+    const data = ctGet(payload, "data");
+    if (ctIsObj(data)) {
+      const inner = ctGet(data, "pnrResponse", "pnrData", "pnrStatus");
+      if (ctIsObj(inner)) return inner;
+      if (ctHas(ctGet(data, "passengerStatus", "PassengerStatus", "trainNo", "trainNumber"))) return data;
+    }
+    const direct = ctGet(payload, "pnrResponse", "pnrData", "pnrStatus");
+    if (ctIsObj(direct)) return direct;
+    if (ctHas(ctGet(payload, "passengerStatus", "PassengerStatus", "trainNo", "trainNumber"))) return payload;
+    return null;
+  }
+
+  function ctParse(node, pnr) {
+    const chartRaw = ctGet(node, "chartPrepared", "ChartPrepared", "isChartPrepared");
+    const chart = typeof chartRaw === "boolean" ? chartRaw : null;
+    const rawPax = ctGet(node, "passengerStatus", "PassengerStatus", "passengers");
+    const passengers = [];
+    const statuses = [];
+    (Array.isArray(rawPax) ? rawPax : []).forEach((item, i) => {
+      if (!ctIsObj(item)) return;
+      const n = Number.parseInt(ctGet(item, "passengerSerialNumber", "number", "paxNo", "srNo"), 10);
+      const bookingRaw = ctClean(ctGet(item, "bookingStatus", "BookingStatus", "bookingStatusNew", "booking_status")) || "";
+      const currentRaw =
+        ctClean(ctGet(item, "currentStatus", "CurrentStatus", "currentStatusNew", "status", "current_status")) || bookingRaw;
+      const booking = bookingRaw ? ctStatus(bookingRaw) : null;
+      const current = currentRaw ? ctStatus(currentRaw) : null;
+      const kind = ctKind(currentRaw || bookingRaw);
+      let coach = ctClean(ctGet(item, "coach", "Coach", "coachId"));
+      let berth = ctClean(ctGet(item, "berth", "Berth", "berthNo", "seatNo"));
+      // ConfirmTKT puts the WL/RAC number in `berth` when not confirmed
+      if (kind === "WL") { coach = null; berth = null; }
+      else if (kind === "RAC" && /^RAC\s*\/?\s*\d+$/i.test(currentRaw)) berth = null;
+      if (booking) statuses.push(booking);
+      if (current) statuses.push(current);
+      passengers.push({
+        number: Number.isNaN(n) ? i + 1 : n,
+        booking_status: booking,
+        current_status: current,
+        kind,
+        coach,
+        berth
+      });
+    });
+    return {
+      found: true,
+      pnr,
+      train_number: ctClean(ctGet(node, "trainNo", "trainNumber", "TrainNo")),
+      train_name: ctClean(ctGet(node, "trainName", "TrainName")),
+      journey_date: ctClean(ctGet(node, "doj", "journeyDate", "dateOfJourney")),
+      source_station: ctStation(ctGet(node, "boardingPoint", "from"), ctGet(node, "boardingStationName", "fromStnName")),
+      destination_station: ctStation(ctGet(node, "reservationUpto", "to"), ctGet(node, "reservationUptoName", "toStnName")),
+      travel_class: ctClean(ctGet(node, "class", "Class", "travelClass")),
+      quota: ctClean(ctGet(node, "quota", "Quota")),
+      chart_prepared: chart,
+      passengers,
+      statuses
+    };
+  }
+
+  async function fetchPnr(pnr) {
+    const url =
+      `https://cttrainsapi.confirmtkt.com/api/v2/ctpro/mweb/${pnr}?` +
+      new URLSearchParams({ querysource: "ct-mweb", locale: "en", getHighChanceText: "true", livePnr: "true" });
+    let response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proPlanName: "CP7", emailId: "", tempToken: "" })
+      });
+    } catch {
+      throw new Error("Could not reach ConfirmTKT. Check your internet and try again.");
+    }
+    if (!response.ok) throw new Error(`ConfirmTKT returned HTTP ${response.status}. Try again later.`);
+    let payload;
+    try { payload = await response.json(); }
+    catch { throw new Error("ConfirmTKT sent an unreadable reply."); }
+
+    const node = ctNode(payload);
+    const msg = ctClean(ctGet(node || payload, "errorMessage", "error", "message"));
+    if (!node || (!ctHas(ctGet(node, "passengerStatus", "PassengerStatus", "passengers")) && !ctGet(node, "trainNo", "trainNumber"))) {
+      throw new Error(msg || "PNR not found or flushed.");
+    }
+    if (msg && CT_NOT_FOUND.test(msg)) throw new Error(msg);
+    return ctParse(node, pnr);
+  }
+
   async function checkPnr(event) {
     event.preventDefault();
     const pnr = getPnrValue();
@@ -825,11 +971,7 @@
 
     result.innerHTML = `<div class="result-card loading">Fetching PNR status…</div>`;
     try {
-      if (!API) {
-        throw new Error("Live PNR lookup needs a separately hosted API. GitHub Pages supports the static fare and refund tools only.");
-      }
-      const data = await api("/api/pnr", { pnr });
-      if (!data.found) throw new Error(data.error || "PNR not found or flushed.");
+      const data = await fetchPnr(pnr);
       saveRecentPnr(pnr);
 
       const passengers = data.passengers || [];
