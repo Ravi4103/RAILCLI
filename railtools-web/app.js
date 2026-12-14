@@ -614,6 +614,23 @@
     gwSel.value = gws.includes(prevGw) ? prevGw : gws[0];
   }
 
+  function resetTool(kind) {
+    $(`${kind}-form`).querySelectorAll("input").forEach((el) => { el.value = el.defaultValue; });
+    ["quota", "status", "pmode"].forEach((name) => {
+      const el = $(`${kind}-${name}`);
+      if (el) el.value = el.options[0].value;
+    });
+    state[kind === "fare" ? "fareRoute" : "refundRoute"] = null;
+    state.loadedTrain[kind] = "";
+    setOptions($(`${kind}-from`), [], "Select train first");
+    setOptions($(`${kind}-to`), [], "Select from station first");
+    $(`${kind}-class`).innerHTML = `<option value="">Select class</option>`;
+    $(`${kind}-payment`).innerHTML = "";
+    $(`${kind}-gateway`).innerHTML = "";
+    syncPay(kind);
+    $(`${kind}-result`).innerHTML = "";
+  }
+
   async function calculateFare(event) {
     event.preventDefault();
     const train = extractTrainNumber($("fare-train").value);
@@ -1077,6 +1094,8 @@
   $("fare-form").addEventListener("submit", calculateFare);
   $("refund-form").addEventListener("submit", calculateRefund);
   $("pnr-form").addEventListener("submit", checkPnr);
+  $("fare-reset").addEventListener("click", () => resetTool("fare"));
+  $("refund-reset").addEventListener("click", () => resetTool("refund"));
 
   initTrainAutocomplete("fare");
   initTrainAutocomplete("refund");
