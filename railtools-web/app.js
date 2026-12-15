@@ -3,10 +3,13 @@
 
   const configured = (document.querySelector('meta[name="rail-api-base"]')?.content || "").trim().replace(/\/+$/, "");
   const API = configured || (location.protocol === "file:" ? "http://127.0.0.1:8765" : "");
+  const LIVE_API = (document.querySelector('meta[name="rail-live-api"]')?.content || "").trim().replace(/\/+$/, "");
+  const STATIC = window.RailToolsStatic.createStaticApi({
+    baseURL: new URL(document.querySelector('meta[name="rail-data-base"]')?.content || "data/", document.baseURI)
+  });
   const state = {
     trains: [],
     catalogLoaded: false,
-    stations: new Map(),
     fareRoute: null,
     refundRoute: null,
     loadedTrain: { fare: "", refund: "" }
@@ -80,13 +83,13 @@
     try {
       response = await fetch(url, { headers: { Accept: "application/json" } });
     } catch {
-      throw new Error(`Cannot reach ${url.origin}. Is live_server.py running on that port?`);
+      throw new Error(`Cannot reach the PNR API at ${url.origin}. Check the rail-api-base setting.`);
     }
     const raw = await response.text();
     let data = null;
     try { data = JSON.parse(raw); } catch { /* not JSON */ }
     if (data === null) {
-      throw new Error(`${url.origin}${url.pathname} returned ${response.status} but not JSON. This address is a plain file server, not live_server.py. Check the rail-api-base port in index.html.`);
+      throw new Error(`${url.origin}${url.pathname} returned ${response.status} but not JSON. Check that rail-api-base points to a running PNR API.`);
     }
     if (!response.ok || data.error) {
       throw new Error(data.error || `Request failed (${response.status})`);
@@ -116,7 +119,7 @@
 
   async function loadCatalog() {
     try {
-      const catalog = await api("/api/catalog");
+      const catalog = await STATIC.loadCatalog();
       state.trains = (catalog.trains || [])
         .map((train) => {
           const number = extractTrainNumber(train.n || train.train_number);
@@ -129,7 +132,6 @@
           };
         })
         .filter((train) => train.number);
-      (catalog.stations || []).forEach((station) => state.stations.set(station.code, station));
       state.catalogLoaded = true;
       state.surcharges = catalog.surcharges || null;
       ["fare", "refund"].forEach((k) => syncPay(k));
@@ -322,7 +324,8 @@
     }
 
     try {
-      const data = await api("/api/train", { number });
+      const data = await STATIC.loadTrain(number);
+      if (!data) throw new Error(`Train ${number} not found in the static timetable data.`);
       const route = routeStations(data);
       state[routeKey] = route;
       state.loadedTrain[kind] = number;
@@ -371,7 +374,7 @@
   }
 
   function setTab(tab, updateHash = true) {
-    const valid = ["fare", "refund", "pnr"].includes(tab) ? tab : "fare";
+    const valid = ["fare", "refund", "pnr", "station"].includes(tab) ? tab : "fare";
     document.querySelectorAll(".tab").forEach((button) => {
       button.classList.toggle("active", button.dataset.tab === valid);
     });
@@ -571,8 +574,7 @@
     </article>`;
   }
 
-  /* Payment options: same tiers and rules as the full app in live_server's web folder.
-     Gateway availability and rates come from the server's surcharges.json via /api/catalog. */
+  /* Payment options and rates are loaded from the static fare configuration. */
   const PAY_TYPES = [["upi","BHIM / UPI"],["upi_cc","UPI via RuPay credit card"],["upi_cl","UPI credit line"],["credit","Credit card"],["debit","Debit card"],["rupay","RuPay debit card"],["net_banking","Net banking"],["wallet","Mobile wallet"],["autopay","IRCTC iPay AutoPay"],["international","International card"],["irctc_ewallet","IRCTC eWallet"]];
   const TIER_METHODS = {
     2: ["upi", "upi_cc", "upi_cl"],
@@ -613,6 +615,23 @@
     gwSel.value = gws.includes(prevGw) ? prevGw : gws[0];
   }
 
+  function resetTool(kind) {
+    $(`${kind}-form`).querySelectorAll("input").forEach((el) => { el.value = el.defaultValue; });
+    ["quota", "status", "pmode"].forEach((name) => {
+      const el = $(`${kind}-${name}`);
+      if (el) el.value = el.options[0].value;
+    });
+    state[kind === "fare" ? "fareRoute" : "refundRoute"] = null;
+    state.loadedTrain[kind] = "";
+    setOptions($(`${kind}-from`), [], "Select train first");
+    setOptions($(`${kind}-to`), [], "Select from station first");
+    $(`${kind}-class`).innerHTML = `<option value="">Select class</option>`;
+    $(`${kind}-payment`).innerHTML = "";
+    $(`${kind}-gateway`).innerHTML = "";
+    syncPay(kind);
+    $(`${kind}-result`).innerHTML = "";
+  }
+
   async function calculateFare(event) {
     event.preventDefault();
     const train = extractTrainNumber($("fare-train").value);
@@ -628,7 +647,7 @@
 
     result.innerHTML = `<div class="result-card loading">Calculating fare…</div>`;
     try {
-      const data = await api("/api/fare", {
+      const data = await STATIC.calculateFare({
         train,
         from: $("fare-from").value,
         to: $("fare-to").value,
@@ -641,6 +660,7 @@
         adults,
         children
       });
+      if (data.error) throw new Error(data.error);
       renderFareStatement(result, data, train, adults, children, selectedOptionLabel(paymentSelect));
     } catch (error) {
       result.innerHTML = `<div class="result-card error">${esc(error.message)}</div>`;
@@ -662,7 +682,7 @@
 
     result.innerHTML = `<div class="result-card loading">Calculating refund…</div>`;
     try {
-      const data = await api("/api/refund", {
+      const data = await STATIC.calculateRefund({
         train,
         from: $("refund-from").value,
         to: $("refund-to").value,
@@ -675,6 +695,7 @@
         pmode: $("refund-pmode").value,
         gateway: $("refund-gateway").value
       });
+      if (data.error) throw new Error(data.error);
       renderRefundStatement(result, data, train, hrs, pax);
     } catch (error) {
       result.innerHTML = `<div class="result-card error">${esc(error.message)}</div>`;
@@ -809,6 +830,605 @@
     return match ? match[1] : text;
   }
 
+  /* ---- Live PNR from ConfirmTKT, called straight from the browser (ported from pnr_lookup.py) ---- */
+  const CT_NOT_FOUND = /FLUSHED PNR|PNR NOT YET GENERATED|PNR NOT FOUND|INVALID PNR|NO PNR|NOT GENERATED/i;
+  const CT_WL = ["WL", "GNWL", "CKWL", "PQWL", "RLWL", "RSWL", "RLGN", "GNRS", "RQWL", "TQWL", "DPWL", "PANEL"];
+  const ctIsObj = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  const ctHas = (v) => (Array.isArray(v) ? v.length > 0 : Boolean(v));
+
+  function ctGet(obj, ...keys) {
+    if (!ctIsObj(obj)) return undefined;
+    for (const k of keys) if (obj[k] != null) return obj[k];
+    const lower = {};
+    for (const [k, v] of Object.entries(obj)) lower[k.toLowerCase()] = v;
+    for (const k of keys) if (lower[k.toLowerCase()] != null) return lower[k.toLowerCase()];
+    return undefined;
+  }
+
+  function ctClean(v) {
+    if (v == null) return null;
+    const s = String(v).replace(/\s+/g, " ").trim();
+    return !s || ["NULL", "NONE", "N/A", "NA", "-"].includes(s.toUpperCase()) ? null : s;
+  }
+
+  function ctKind(text) {
+    if (!text) return "UNKNOWN";
+    const t = String(text).toUpperCase().trim();
+    if (t.includes("CNF") || t.includes("CONFIRMED")) return "CNF";
+    if (/\bRAC\b/.test(t) || t.startsWith("RAC")) return "RAC";
+    if (t.includes("CANCEL") || /\bCAN\b/.test(t) || t.includes("REGRET")) return "CAN";
+    if (/\bWL\b/.test(t) || CT_WL.some((k) => t.includes(k)) || t.includes("WAITLIST") || t.includes("WAIT LIST")) return "WL";
+    return "UNKNOWN";
+  }
+
+  function ctStatus(text) {
+    const raw = String(text ?? "").replace(/\s+/g, " ").trim();
+    if (!raw) return "";
+    const kind = ctKind(raw);
+    const m = raw.match(/\d+/);
+    if (kind === "CNF") return "CNF";
+    if (kind === "RAC") {
+      const rac = raw.match(/^RAC\s*\/?\s*(\d+)$/i);
+      return rac ? `RAC ${rac[1]}` : "RAC";
+    }
+    if (kind === "WL") {
+      const slash = raw.match(/\/\s*WL\s*\/?\s*(\d+)/i);
+      const wl = raw.match(/\bWL\s*\/?\s*(\d+)/i);
+      const num = slash ? slash[1] : wl ? wl[1] : m ? m[0] : null;
+      return num ? `WL ${num}` : "WL";
+    }
+    if (kind === "CAN") return "CAN";
+    return raw;
+  }
+
+  function ctStation(code, name) {
+    const c = ctClean(code);
+    const n = ctClean(name);
+    if (c && n) return `${c.toUpperCase()} | ${n}`;
+    return c ? c.toUpperCase() : n;
+  }
+
+  function ctNode(payload) {
+    const data = ctGet(payload, "data");
+    if (ctIsObj(data)) {
+      const inner = ctGet(data, "pnrResponse", "pnrData", "pnrStatus");
+      if (ctIsObj(inner)) return inner;
+      if (ctHas(ctGet(data, "passengerStatus", "PassengerStatus", "trainNo", "trainNumber"))) return data;
+    }
+    const direct = ctGet(payload, "pnrResponse", "pnrData", "pnrStatus");
+    if (ctIsObj(direct)) return direct;
+    if (ctHas(ctGet(payload, "passengerStatus", "PassengerStatus", "trainNo", "trainNumber"))) return payload;
+    return null;
+  }
+
+  function ctParse(node, pnr) {
+    const chartRaw = ctGet(node, "chartPrepared", "ChartPrepared", "isChartPrepared");
+    const chart = typeof chartRaw === "boolean" ? chartRaw : null;
+    const rawPax = ctGet(node, "passengerStatus", "PassengerStatus", "passengers");
+    const passengers = [];
+    const statuses = [];
+    (Array.isArray(rawPax) ? rawPax : []).forEach((item, i) => {
+      if (!ctIsObj(item)) return;
+      const n = Number.parseInt(ctGet(item, "passengerSerialNumber", "number", "paxNo", "srNo"), 10);
+      const bookingRaw = ctClean(ctGet(item, "bookingStatus", "BookingStatus", "bookingStatusNew", "booking_status")) || "";
+      const currentRaw =
+        ctClean(ctGet(item, "currentStatus", "CurrentStatus", "currentStatusNew", "status", "current_status")) || bookingRaw;
+      const booking = bookingRaw ? ctStatus(bookingRaw) : null;
+      const current = currentRaw ? ctStatus(currentRaw) : null;
+      const kind = ctKind(currentRaw || bookingRaw);
+      let coach = ctClean(ctGet(item, "coach", "Coach", "coachId"));
+      let berth = ctClean(ctGet(item, "berth", "Berth", "berthNo", "seatNo"));
+      // ConfirmTKT puts the WL/RAC number in `berth` when not confirmed
+      if (kind === "WL") { coach = null; berth = null; }
+      else if (kind === "RAC" && /^RAC\s*\/?\s*\d+$/i.test(currentRaw)) berth = null;
+      if (booking) statuses.push(booking);
+      if (current) statuses.push(current);
+      passengers.push({
+        number: Number.isNaN(n) ? i + 1 : n,
+        booking_status: booking,
+        current_status: current,
+        kind,
+        coach,
+        berth
+      });
+    });
+    return {
+      found: true,
+      pnr,
+      train_number: ctClean(ctGet(node, "trainNo", "trainNumber", "TrainNo")),
+      train_name: ctClean(ctGet(node, "trainName", "TrainName")),
+      journey_date: ctClean(ctGet(node, "doj", "journeyDate", "dateOfJourney")),
+      source_station: ctStation(ctGet(node, "boardingPoint", "from"), ctGet(node, "boardingStationName", "fromStnName")),
+      destination_station: ctStation(ctGet(node, "reservationUpto", "to"), ctGet(node, "reservationUptoName", "toStnName")),
+      travel_class: ctClean(ctGet(node, "class", "Class", "travelClass")),
+      quota: ctClean(ctGet(node, "quota", "Quota")),
+      chart_prepared: chart,
+      passengers,
+      statuses
+    };
+  }
+
+  async function fetchPnr(pnr) {
+    const url =
+      `https://cttrainsapi.confirmtkt.com/api/v2/ctpro/mweb/${pnr}?` +
+      new URLSearchParams({ querysource: "ct-mweb", locale: "en", getHighChanceText: "true", livePnr: "true" });
+    let response;
+    try {
+      response = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ proPlanName: "CP7", emailId: "", tempToken: "" })
+      });
+    } catch {
+      throw new Error("Could not reach ConfirmTKT. Check your internet and try again.");
+    }
+    if (!response.ok) throw new Error(`ConfirmTKT returned HTTP ${response.status}. Try again later.`);
+    let payload;
+    try { payload = await response.json(); }
+    catch { throw new Error("ConfirmTKT sent an unreadable reply."); }
+
+    const node = ctNode(payload);
+    const msg = ctClean(ctGet(node || payload, "errorMessage", "error", "message"));
+    if (!node || (!ctHas(ctGet(node, "passengerStatus", "PassengerStatus", "passengers")) && !ctGet(node, "trainNo", "trainNumber"))) {
+      throw new Error(msg || "PNR not found or flushed.");
+    }
+    if (msg && CT_NOT_FOUND.test(msg)) throw new Error(msg);
+    return ctParse(node, pnr);
+  }
+
+  /* ---- Station timetable from static data (data/station-index.json + data/stations/<XX>.json) ---- */
+  const DATA_BASE = new URL(document.querySelector('meta[name="rail-data-base"]')?.content || "data/", document.baseURI);
+  let stationIndex = null;
+  let stationIndexPromise = null;
+  const stationShards = new Map();
+
+  async function loadStaticJson(path) {
+    const response = await fetch(new URL(path, DATA_BASE), { headers: { Accept: "application/json" } });
+    if (!response.ok) throw new Error(`Could not load station data (${response.status}).`);
+    return response.json();
+  }
+
+  function loadStationIndex() {
+    if (!stationIndexPromise) {
+      stationIndexPromise = loadStaticJson("station-index.json")
+        .then((data) => {
+          stationIndex = (data.stations || []).map(([code, name, district, state, count]) => ({
+            code,
+            name,
+            district,
+            state,
+            count,
+            nameLower: String(name).toLowerCase(),
+            search: `${code} ${name}`.toLowerCase()
+          }));
+          return stationIndex;
+        })
+        .catch((error) => {
+          stationIndexPromise = null; // try again next time
+          throw error;
+        });
+    }
+    return stationIndexPromise;
+  }
+
+  function searchStations(rawQuery, limit = 20) {
+    const q = String(rawQuery || "").replace(/[-–—]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!q || !stationIndex) return [];
+    const code = q.toUpperCase();
+    const tokens = q.split(" ");
+    const exact = [];
+    const prefix = [];
+    const contains = [];
+    for (const station of stationIndex) {
+      if (station.code === code) exact.push(station);
+      else if (station.code.startsWith(code) || station.nameLower.startsWith(q)) prefix.push(station);
+      else if (tokens.every((token) => station.search.includes(token))) contains.push(station);
+    }
+    const busiestFirst = (list) => list.sort((x, y) => y.count - x.count);
+    return [...exact, ...busiestFirst(prefix), ...busiestFirst(contains)].slice(0, limit);
+  }
+
+  function resolveStation(value) {
+    const text = String(value || "").trim();
+    if (!text || !stationIndex) return null;
+    const firstWord = text.toUpperCase().match(/^[A-Z0-9]+/)?.[0];
+    return stationIndex.find((station) => station.code === firstWord) || searchStations(text, 1)[0] || null;
+  }
+
+  function initStationAutocomplete() {
+    const input = $("station-code");
+    const menu = $("station-menu");
+    if (!input || !menu) return;
+
+    let matches = [];
+    let activeIndex = -1;
+
+    function close() {
+      menu.classList.remove("open");
+      input.setAttribute("aria-expanded", "false");
+      activeIndex = -1;
+    }
+
+    function pick(station) {
+      input.value = `${station.code} - ${station.name}`;
+      close();
+      showStation(station);
+    }
+
+    function highlight(index) {
+      const items = [...menu.querySelectorAll(".combo-item")];
+      if (!items.length) return;
+      activeIndex = (index + items.length) % items.length;
+      items.forEach((el, i) => el.classList.toggle("active", i === activeIndex));
+      items[activeIndex].scrollIntoView({ block: "nearest" });
+    }
+
+    async function render() {
+      menu.classList.add("open");
+      input.setAttribute("aria-expanded", "true");
+      if (!stationIndex) {
+        menu.innerHTML = `<div class="combo-empty">Loading stations…</div>`;
+        try { await loadStationIndex(); }
+        catch (error) {
+          menu.innerHTML = `<div class="combo-empty">${esc(error.message)}</div>`;
+          return;
+        }
+      }
+      matches = searchStations(input.value, 20);
+      activeIndex = -1;
+      menu.innerHTML = !input.value.trim()
+        ? `<div class="combo-empty">Type a station name or code</div>`
+        : matches.length
+        ? matches
+            .map(
+              (station, idx) => `<button type="button" class="combo-item" role="option" data-idx="${idx}">
+                <span class="combo-num">${esc(station.code)}</span>
+                <span class="combo-name">${esc(station.name)}${station.state ? ` · ${esc(station.state)}` : ""}</span>
+              </button>`
+            )
+            .join("")
+        : `<div class="combo-empty">No matching stations found</div>`;
+    }
+
+    input.addEventListener("focus", render);
+    input.addEventListener("input", render);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (!menu.classList.contains("open")) render();
+        highlight(activeIndex + 1);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        highlight(activeIndex - 1);
+      } else if (event.key === "Enter" && menu.classList.contains("open") && activeIndex >= 0 && matches[activeIndex]) {
+        event.preventDefault();
+        pick(matches[activeIndex]);
+      } else if (event.key === "Escape") {
+        close();
+      }
+    });
+    menu.addEventListener("mousedown", (event) => {
+      const btn = event.target.closest(".combo-item");
+      if (!btn) return;
+      event.preventDefault();
+      const station = matches[Number(btn.dataset.idx)];
+      if (station) pick(station);
+    });
+    document.addEventListener("click", (event) => {
+      if (!input.contains(event.target) && !menu.contains(event.target)) close();
+    });
+  }
+
+  const clockMatch = (text) => String(text || "").match(/\b(\d{1,2}):(\d{2})\b/);
+  const clockText = (text) => {
+    const m = clockMatch(text);
+    return m ? `${m[1].padStart(2, "0")}:${m[2]}` : "—";
+  };
+  const clockMinutes = (text) => {
+    const m = clockMatch(text);
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  };
+
+  let currentStation = null;
+
+  async function staticBoardHtml(station) {
+    const shardKey = station.code.slice(0, 2).toUpperCase();
+    if (!stationShards.has(shardKey)) {
+      stationShards.set(
+        shardKey,
+        loadStaticJson(`stations/${shardKey}.json`).catch((error) => {
+          stationShards.delete(shardKey);
+          throw error;
+        })
+      );
+    }
+    const shard = await stationShards.get(shardKey);
+    const names = new Map(state.trains.map((train) => [train.number, train.name]));
+    const rows = (shard[station.code] || [])
+      .map(([number, arrival, departure, from, to]) => ({
+        number,
+        name: names.get(number) || "",
+        arrival,
+        departure,
+        from,
+        to,
+        sort: clockMinutes(arrival) ?? clockMinutes(departure) ?? 99999
+      }))
+      .sort((x, y) => x.sort - y.sort || Number(x.number) - Number(y.number));
+
+    const place = [station.district, station.state].filter(Boolean).join(", ");
+    const body = rows
+      .map(
+        (row) => `<tr>
+          <td><strong>${esc(row.number)}</strong> ${esc(row.name)}</td>
+          <td>${esc(row.from)} → ${esc(row.to)}</td>
+          <td><strong>${esc(clockText(row.arrival))}</strong></td>
+          <td><strong>${esc(clockText(row.departure))}</strong></td>
+        </tr>`
+      )
+      .join("");
+
+    return `<div class="boarding-card">
+      <div class="boarding-head">
+        <div>
+          <div class="boarding-title">
+            <span class="train-no-pill">${esc(station.code)}</span>
+            <span>${esc(station.name)}</span>
+          </div>
+          <div class="meta-badges">
+            ${place ? `<span class="meta-pill">${esc(place)}</span>` : ""}
+            <span class="meta-pill">${rows.length} train${rows.length === 1 ? "" : "s"}</span>
+            <span class="meta-pill">Scheduled timetable, not live</span>
+          </div>
+        </div>
+      </div>
+      <div class="boarding-body">
+        ${rows.length
+          ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Train</th><th>Route</th><th>Arrives</th><th>Departs</th></tr></thead><tbody>${body}</tbody></table></div>`
+          : `<div class="metric"><small>Trains</small><strong>No trains found for this station.</strong></div>`}
+      </div>
+    </div>`;
+  }
+
+  /* ---- Live board read straight from RailRadar's station page (same method as the Python version) ---- */
+  const RR_DAYS = { mon: 0, tue: 1, wed: 2, thu: 3, fri: 4, sat: 5, sun: 6 };
+  const rrClock = (iso) => (iso && String(iso).includes("T") ? String(iso).split("T")[1].slice(0, 5) : "");
+
+  function rrRunDays(raw) {
+    if (!Array.isArray(raw)) return { days: [], freq: "" };
+    const seen = [];
+    for (const d of raw) {
+      const key = String(d).trim().toLowerCase().slice(0, 3);
+      if (key in RR_DAYS && !seen.includes(key)) seen.push(key);
+    }
+    seen.sort((x, y) => RR_DAYS[x] - RR_DAYS[y]);
+    const n = seen.length;
+    const freq = n === 7 ? "Daily" : n === 1 ? "Weekly" : n === 2 ? "Bi-Weekly" : n === 3 ? "Tri-Weekly" : n ? `${n} Days/Wk` : "";
+    return { days: seen.map((d) => d[0].toUpperCase() + d.slice(1)), freq };
+  }
+
+  function rrShape(board, code) {
+    const station = board.station || {};
+    const nameOf = (v) => (v && typeof v === "object" ? v.name || v.code || "" : String(v || ""));
+    const codeOf = (v) => String((v && typeof v === "object" ? v.code : v) || "").toUpperCase();
+    const trains = [];
+    for (const entry of board.trains || []) {
+      const tr = entry.train || {};
+      const st = entry.stop || {};
+      const lv = entry.live || {};
+      const number = String(tr.number || "").trim();
+      if (!number) continue;
+
+      const pf = String(st.platform || "").trim();
+      const arrRaw = String(st.arrival || "").trim();
+      const depRaw = String(st.departure || "").trim();
+      const arr = !arrRaw || arrRaw === "-" || codeOf(tr.source) === code ? "SRC" : arrRaw;
+      const dep = !depRaw || depRaw === "-" || codeOf(tr.destination) === code ? "DSTN" : depRaw;
+      const delay = parseInt(lv.delayMinutes, 10) || 0;
+      const liveType = String(lv.type || "").toLowerCase();
+      const status =
+        /cancel/.test(liveType) ? "cancelled" :
+        delay > 0 ? "late" :
+        delay < 0 ? "early" :
+        arr === "SRC" ? "departed" :
+        dep === "DSTN" ? "arrived" : "on_time";
+      const { days, freq } = rrRunDays(tr.runDays);
+      trains.push({
+        train_number: number,
+        train_name: tr.name || "",
+        category: tr.type || "",
+        origin: nameOf(tr.source),
+        destination: nameOf(tr.destination),
+        platform: pf && !["-", "–", "—"].includes(pf) ? `PF${pf}` : "",
+        scheduled_arrival: arr,
+        scheduled_departure: dep,
+        actual_arrival: arr !== "SRC" ? rrClock(lv.expectedArrivalTime) : "SRC",
+        actual_departure: dep !== "DSTN" ? rrClock(lv.expectedDepartureTime) : "DSTN",
+        delay_min: delay,
+        live_type: liveType,
+        run_days: days,
+        frequency: freq,
+        status
+      });
+    }
+    return {
+      found: true,
+      fetched_at: new Date().toISOString(),
+      station_code: code,
+      station_name: station.name || station.city || "",
+      window: board.window || {},
+      trains
+    };
+  }
+
+  async function fetchLiveProxy(code, hours) {
+    const url = new URL(`${LIVE_API}/api/station`);
+    url.searchParams.set("code", code);
+    url.searchParams.set("hours", hours);
+    let response;
+    try {
+      response = await fetch(url, { headers: { Accept: "application/json" } });
+    } catch {
+      throw new Error("Could not reach the live service.");
+    }
+    let data = null;
+    try { data = await response.json(); } catch { /* not JSON */ }
+    if (!data) throw new Error(`The live service returned HTTP ${response.status} with no data.`);
+    if (!response.ok || data.error) throw new Error(data.error || `Live request failed (${response.status}).`);
+    return data;
+  }
+
+  // Live board from RailRadar's own JSON request (their website uses the same one and it allows other sites to read it).
+  // If that is ever blocked, an optional proxy of your own (the rail-live-api setting) is used instead.
+  async function fetchLive(code, hours) {
+    let status = 0;
+    let board = null;
+    let blocked = false;
+    try {
+      const response = await fetch(
+        `https://railradar.in/app/v1/stations/${encodeURIComponent(code)}/live?hours=${hours}&includeIntermediate=false`
+      );
+      status = response.status;
+      const json = await response.json().catch(() => null);
+      if (response.ok && json?.success && json.data) board = json.data;
+    } catch {
+      blocked = true; // refused by the browser (CORS) or you are offline
+    }
+    if (board) return rrShape(board, code);
+    if (status === 404) throw new Error(`Station code '${code}' not found.`);
+    if (LIVE_API) return fetchLiveProxy(code, hours);
+    throw new Error(
+      blocked
+        ? "Your browser blocked the request to RailRadar (CORS)."
+        : `RailRadar answered with HTTP ${status} and no live board.`
+    );
+  }
+
+  function liveStatus(train) {
+    const n = Math.abs(train.delay_min || 0);
+    const labels = { "at-station": "At station", upcoming: "On the way", "not-started": "Not started yet" };
+    const sub = labels[train.live_type] || "";
+    switch (train.status) {
+      case "late": return { cls: "badge-rac", text: `Late ${n} min`, sub };
+      case "early": return { cls: "badge-cnf", text: `Early ${n} min`, sub };
+      case "cancelled": return { cls: "badge-wl", text: "Cancelled", sub: "" };
+      case "on_time": return { cls: "badge-cnf", text: "On time", sub };
+      case "departed": return { cls: "badge-info", text: "Starts here", sub };
+      case "arrived": return { cls: "badge-info", text: "Ends here", sub };
+      default: return { cls: "badge-info", text: "-", sub };
+    }
+  }
+
+  function liveTime(scheduled, expected) {
+    if (!scheduled || ["-", "SRC", "DSTN"].includes(scheduled)) return "—";
+    const moved = expected && !["SRC", "DSTN"].includes(expected) && expected !== scheduled;
+    return `<strong>${esc(scheduled)}</strong>${moved ? `<br><small>exp ${esc(expected)}</small>` : ""}`;
+  }
+
+  function liveBoardHtml(station, data) {
+    const trains = data.trains || [];
+    const from = String(data.window?.from || "").match(/(\d\d:\d\d)/)?.[1];
+    const to = String(data.window?.to || "").match(/(\d\d:\d\d)/)?.[1];
+    const updated = data.fetched_at ? new Date(data.fetched_at) : null;
+    const updatedText = updated && !Number.isNaN(updated.getTime())
+      ? updated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : "";
+    const place = [station.district, station.state].filter(Boolean).join(", ");
+
+    const body = trains
+      .map((train) => {
+        const status = liveStatus(train);
+        const runs = train.frequency === "Daily" ? "Daily" : (train.run_days || []).join(" ") || "—";
+        return `<tr>
+          <td><strong>${esc(train.train_number)}</strong> ${esc(train.train_name)}<br><small>${esc(String(train.category || "").replace(/_/g, " "))}</small></td>
+          <td>${esc(train.origin || "?")} → ${esc(train.destination || "?")}</td>
+          <td><strong>${esc(train.platform || "-")}</strong></td>
+          <td>${liveTime(train.scheduled_arrival, train.actual_arrival)}</td>
+          <td>${liveTime(train.scheduled_departure, train.actual_departure)}</td>
+          <td>${esc(runs)}</td>
+          <td><span class="status-badge ${status.cls}">${esc(status.text)}</span>${status.sub ? `<br><small>${esc(status.sub)}</small>` : ""}</td>
+        </tr>`;
+      })
+      .join("");
+
+    return `<div class="boarding-card">
+      <div class="boarding-head">
+        <div>
+          <div class="boarding-title">
+            <span class="train-no-pill">${esc(station.code)}</span>
+            <span>${esc(data.station_name || station.name)}</span>
+            <span class="status-badge badge-cnf">Live</span>
+          </div>
+          <div class="meta-badges">
+            ${place ? `<span class="meta-pill">${esc(place)}</span>` : ""}
+            <span class="meta-pill">${trains.length} train${trains.length === 1 ? "" : "s"}</span>
+            ${from && to ? `<span class="meta-pill">${esc(from)} – ${esc(to)}</span>` : ""}
+            ${updatedText ? `<span class="meta-pill">Updated ${esc(updatedText)}</span>` : ""}
+          </div>
+        </div>
+      </div>
+      <div class="boarding-body">
+        ${trains.length
+          ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Train</th><th>Route</th><th>PF</th><th>Arrives</th><th>Departs</th><th>Runs</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>`
+          : `<div class="metric"><small>Trains</small><strong>No trains in this time window.</strong></div>`}
+      </div>
+    </div>`;
+  }
+
+  async function showStation(station) {
+    currentStation = station;
+    const result = $("station-result");
+    const mode = $("station-mode").value;
+    const notice = (text) => `<div class="result-card error" style="margin-bottom:12px">${esc(text)}</div>`;
+    result.innerHTML = `<div class="result-card loading">Loading trains for ${esc(station.code)}…</div>`;
+
+    let prefix = "";
+    if (mode !== "timetable") {
+      try {
+        result.innerHTML = liveBoardHtml(station, await fetchLive(station.code, mode));
+        return;
+      } catch (error) {
+        prefix = notice(`${error.message} Showing the offline timetable instead.`);
+      }
+    }
+    try {
+      result.innerHTML = prefix + (await staticBoardHtml(station));
+    } catch (error) {
+      result.innerHTML = prefix + `<div class="result-card error">${esc(error.message)}</div>`;
+    }
+  }
+
+  async function checkStation(event) {
+    event.preventDefault();
+    const result = $("station-result");
+    const text = $("station-code").value.trim();
+    if (!text) {
+      result.innerHTML = `<div class="result-card error">Enter a station name or code, for example Tanuku or TNKU.</div>`;
+      return;
+    }
+    try {
+      await loadStationIndex();
+    } catch (error) {
+      result.innerHTML = `<div class="result-card error">${esc(error.message)}</div>`;
+      return;
+    }
+    const station = resolveStation(text);
+    if (!station) {
+      result.innerHTML = `<div class="result-card error">No station found for “${esc(text)}”. Try the station name or code.</div>`;
+      return;
+    }
+    $("station-menu").classList.remove("open");
+    await showStation(station);
+  }
+
+  function resetStation() {
+    currentStation = null;
+    $("station-mode").value = "4";
+    $("station-code").value = "";
+    $("station-menu").classList.remove("open");
+    $("station-result").innerHTML = "";
+  }
+
   async function checkPnr(event) {
     event.preventDefault();
     const pnr = getPnrValue();
@@ -822,8 +1442,7 @@
 
     result.innerHTML = `<div class="result-card loading">Fetching PNR status…</div>`;
     try {
-      const data = await api("/api/pnr", { pnr });
-      if (!data.found) throw new Error(data.error || "PNR not found or flushed.");
+      const data = await fetchPnr(pnr);
       saveRecentPnr(pnr);
 
       const passengers = data.passengers || [];
@@ -929,9 +1548,15 @@
   $("fare-form").addEventListener("submit", calculateFare);
   $("refund-form").addEventListener("submit", calculateRefund);
   $("pnr-form").addEventListener("submit", checkPnr);
+  $("fare-reset").addEventListener("click", () => resetTool("fare"));
+  $("refund-reset").addEventListener("click", () => resetTool("refund"));
+  $("station-form").addEventListener("submit", checkStation);
+  $("station-reset").addEventListener("click", resetStation);
+  $("station-mode").addEventListener("change", () => { if (currentStation) showStation(currentStation); });
 
   initTrainAutocomplete("fare");
   initTrainAutocomplete("refund");
+  initStationAutocomplete();
   loadCatalog();
   setTab(location.hash.slice(1) || "fare", false);
   initPnrSlots();

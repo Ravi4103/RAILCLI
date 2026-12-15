@@ -4,6 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="rail-api-base" content="">
+  <meta name="rail-data-base" content="data/">
+  <meta name="rail-live-api" content="">
   <title>RailTools · Fare, Refund &amp; PNR</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -19,6 +21,7 @@
       <button class="tab active" data-tab="fare" type="button">Fare</button>
       <button class="tab" data-tab="refund" type="button">Refund</button>
       <button class="tab" data-tab="pnr" type="button">PNR status</button>
+      <button class="tab" data-tab="station" type="button">Station</button>
     </nav>
   </header>
 
@@ -63,7 +66,10 @@
             <div class="field"><span class="lbl">Payment gateway</span><select id="fare-gateway"><option value="irctc_ipay">IRCTC iPay</option></select></div>
           </div>
         </fieldset>
-        <button class="primary" type="submit">Calculate fare</button>
+        <div class="pnr-btns">
+          <button class="primary" type="submit">Calculate fare</button>
+          <button id="fare-reset" class="secondary-button" type="button">Reset</button>
+        </div>
       </form>
       <div id="fare-result" class="result" data-empty="Your fare ticket prints here. Pick a train, route and class to start."></div>
     </section>
@@ -111,7 +117,10 @@
             <div class="field"><span class="lbl">Payment gateway</span><select id="refund-gateway"><option value="irctc_ipay">IRCTC iPay</option></select></div>
           </div>
         </fieldset>
-        <button class="primary" type="submit">Calculate refund</button>
+        <div class="pnr-btns">
+          <button class="primary" type="submit">Calculate refund</button>
+          <button id="refund-reset" class="secondary-button" type="button">Reset</button>
+        </div>
       </form>
       <div id="refund-result" class="result" data-empty="Your refund slip prints here. Fill in the ticket and cancellation time."></div>
     </section>
@@ -142,13 +151,45 @@
           </div>
           <div id="recentPnrChips" class="chip-row"></div>
         </form>
-        <div id="pnr-result" class="result" data-empty="Your booking card shows up here, with passenger berths and quick links to fare and refund."></div>
+        <div id="pnr-result" class="result" data-empty="Enter your 10-digit PNR to see its live status."></div>
+      </div>
+    </section>
+
+    <!-- STATION -->
+    <section class="tool" id="station-tool">
+      <div class="pnr-wrap">
+        <form id="station-form" class="panel" autocomplete="off">
+          <h1>Which trains stop here?</h1>
+          <div class="field">
+            <label class="lbl" for="station-code">Station name or code</label>
+            <div class="combo-wrap">
+              <input id="station-code" type="text" placeholder="Tanuku or TNKU" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="station-menu" required>
+              <div id="station-menu" class="combo-menu" role="listbox"></div>
+            </div>
+          </div>
+          <div class="field">
+            <span class="lbl">Show</span>
+            <select id="station-mode">
+              <option value="2">Live · next 2 hours</option>
+              <option value="4" selected>Live · next 4 hours</option>
+              <option value="6">Live · next 6 hours</option>
+              <option value="8">Live · next 8 hours</option>
+              <option value="timetable">Full timetable (offline)</option>
+            </select>
+          </div>
+          <div class="pnr-btns">
+            <button class="primary" type="submit">Show trains</button>
+            <button id="station-reset" class="secondary-button" type="button">Reset</button>
+          </div>
+        </form>
+        <div id="station-result" class="result" data-empty="Search a station to see every train that stops there."></div>
       </div>
     </section>
   </main>
 
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="select.js"></script>
+  <script src="static-api.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
