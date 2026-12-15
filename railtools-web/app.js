@@ -1207,37 +1207,6 @@
     return { days: seen.map((d) => d[0].toUpperCase() + d.slice(1)), freq };
   }
 
-  // JS has no raw_decode, so read one JSON object that starts at text[start] === "{"
-  function rrReadObject(text, start) {
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    for (let i = start; i < text.length; i++) {
-      const c = text[i];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (c === "\\") escaped = true;
-        else if (c === '"') inString = false;
-      } else if (c === '"') inString = true;
-      else if (c === "{") depth++;
-      else if (c === "}" && --depth === 0) return JSON.parse(text.slice(start, i + 1));
-    }
-    throw new Error("unterminated JSON");
-  }
-
-  // Next.js hides the page data in self.__next_f.push([1,"..."]) script chunks
-  function rrFindBoard(html) {
-    let all = "";
-    for (const m of html.matchAll(/self\.__next_f\.push\(\[1,(.*?)\]\)\s*<\/script>/gs)) {
-      try { all += JSON.parse(m[1]); } catch { /* skip a bad chunk */ }
-    }
-    const at = all.search(/"window"\s*:\s*\{\s*"from"\s*:/);
-    if (at < 0) return null;
-    let start = -1;
-    for (const m of all.slice(0, at).matchAll(/\{\s*"station"\s*:/g)) start = m.index; // last one before "window"
-    return start < 0 ? null : rrReadObject(all, start);
-  }
-
   function rrShape(board, code) {
     const station = board.station || {};
     const nameOf = (v) => (v && typeof v === "object" ? v.name || v.code || "" : String(v || ""));
@@ -1309,23 +1278,30 @@
     return data;
   }
 
-  // 1) read RailRadar directly in the browser, 2) if that is blocked, use your own proxy (optional)
+  // Live board from RailRadar's own JSON request (their website uses the same one and it allows other sites to read it).
+  // If that is ever blocked, an optional proxy of your own (the rail-live-api setting) is used instead.
   async function fetchLive(code, hours) {
-    let html = "";
-    let notFound = false;
+    let status = 0;
+    let board = null;
+    let blocked = false;
     try {
-      const response = await fetch(`https://railradar.in/station/${code.toLowerCase()}?hours=${hours}`);
-      if (response.status === 404) notFound = true;
-      else if (response.ok) html = await response.text();
-    } catch { /* blocked by the browser (CORS) or offline: try the proxy */ }
-    if (notFound) throw new Error(`Station code '${code}' not found.`);
-    if (html) {
-      let board = null;
-      try { board = rrFindBoard(html); } catch { board = null; }
-      if (board) return rrShape(board, code);
+      const response = await fetch(
+        `https://railradar.in/app/v1/stations/${encodeURIComponent(code)}/live?hours=${hours}&includeIntermediate=false`
+      );
+      status = response.status;
+      const json = await response.json().catch(() => null);
+      if (response.ok && json?.success && json.data) board = json.data;
+    } catch {
+      blocked = true; // refused by the browser (CORS) or you are offline
     }
+    if (board) return rrShape(board, code);
+    if (status === 404) throw new Error(`Station code '${code}' not found.`);
     if (LIVE_API) return fetchLiveProxy(code, hours);
-    throw new Error("Could not read live data from RailRadar.");
+    throw new Error(
+      blocked
+        ? "Your browser blocked the request to RailRadar (CORS)."
+        : `RailRadar answered with HTTP ${status} and no live board.`
+    );
   }
 
   function liveStatus(train) {
