@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="rail-api-base" content="">
   <meta name="rail-data-base" content="data/">
+  <meta name="rail-live-api" content="">
   <title>RailTools · Fare, Refund &amp; PNR</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -20,6 +21,7 @@
       <button class="tab active" data-tab="fare" type="button">Fare</button>
       <button class="tab" data-tab="refund" type="button">Refund</button>
       <button class="tab" data-tab="pnr" type="button">PNR status</button>
+      <button class="tab" data-tab="station" type="button">Station board</button>
     </nav>
   </header>
 
@@ -150,6 +152,25 @@
           <div id="recentPnrChips" class="chip-row"></div>
         </form>
         <div id="pnr-result" class="result" data-empty="Enter your 10-digit PNR to see its live status."></div>
+      </div>
+    </section>
+
+    <!-- STATION BOARD -->
+    <section class="tool" id="station-tool">
+      <div class="pnr-wrap">
+        <form id="station-form" class="panel" autocomplete="off">
+          <h1>What is coming to the station?</h1>
+          <div class="row">
+            <div class="field"><label class="lbl" for="station-code">Station code</label><input id="station-code" type="text" maxlength="10" placeholder="TNKU" autocapitalize="characters" spellcheck="false" required></div>
+            <div class="field"><span class="lbl">Time window</span>
+              <select id="station-hours"><option value="2">2 hours</option><option value="4" selected>4 hours</option><option value="6">6 hours</option><option value="8">8 hours</option></select></div>
+          </div>
+          <div class="pnr-btns">
+            <button class="primary" type="submit">Show board</button>
+            <button id="station-reset" class="secondary-button" type="button">Reset</button>
+          </div>
+        </form>
+        <div id="station-result" class="result" data-empty="Enter a station code to see the trains arriving and leaving."></div>
       </div>
     </section>
   </main>
