@@ -3,6 +3,7 @@
 
   const configured = (document.querySelector('meta[name="rail-api-base"]')?.content || "").trim().replace(/\/+$/, "");
   const API = configured || (location.protocol === "file:" ? "http://127.0.0.1:8765" : "");
+  const LIVE_API = (document.querySelector('meta[name="rail-live-api"]')?.content || "").trim().replace(/\/+$/, "");
   const STATIC = window.RailToolsStatic.createStaticApi({
     baseURL: new URL(document.querySelector('meta[name="rail-data-base"]')?.content || "data/", document.baseURI)
   });
@@ -1128,68 +1129,296 @@
     return m ? Number(m[1]) * 60 + Number(m[2]) : null;
   };
 
-  async function showStation(station) {
-    const result = $("station-result");
-    result.innerHTML = `<div class="result-card loading">Loading trains for ${esc(station.code)}…</div>`;
-    try {
-      const shardKey = station.code.slice(0, 2).toUpperCase();
-      if (!stationShards.has(shardKey)) {
-        stationShards.set(
-          shardKey,
-          loadStaticJson(`stations/${shardKey}.json`).catch((error) => {
-            stationShards.delete(shardKey);
-            throw error;
-          })
-        );
-      }
-      const shard = await stationShards.get(shardKey);
-      const names = new Map(state.trains.map((train) => [train.number, train.name]));
-      const rows = (shard[station.code] || [])
-        .map(([number, arrival, departure, from, to]) => ({
-          number,
-          name: names.get(number) || "",
-          arrival,
-          departure,
-          from,
-          to,
-          sort: clockMinutes(arrival) ?? clockMinutes(departure) ?? 99999
-        }))
-        .sort((x, y) => x.sort - y.sort || Number(x.number) - Number(y.number));
+  let currentStation = null;
 
-      const place = [station.district, station.state].filter(Boolean).join(", ");
-      const body = rows
-        .map(
-          (row) => `<tr>
-            <td><strong>${esc(row.number)}</strong> ${esc(row.name)}</td>
-            <td>${esc(row.from)} → ${esc(row.to)}</td>
-            <td><strong>${esc(clockText(row.arrival))}</strong></td>
-            <td><strong>${esc(clockText(row.departure))}</strong></td>
-          </tr>`
-        )
-        .join("");
+  async function staticBoardHtml(station) {
+    const shardKey = station.code.slice(0, 2).toUpperCase();
+    if (!stationShards.has(shardKey)) {
+      stationShards.set(
+        shardKey,
+        loadStaticJson(`stations/${shardKey}.json`).catch((error) => {
+          stationShards.delete(shardKey);
+          throw error;
+        })
+      );
+    }
+    const shard = await stationShards.get(shardKey);
+    const names = new Map(state.trains.map((train) => [train.number, train.name]));
+    const rows = (shard[station.code] || [])
+      .map(([number, arrival, departure, from, to]) => ({
+        number,
+        name: names.get(number) || "",
+        arrival,
+        departure,
+        from,
+        to,
+        sort: clockMinutes(arrival) ?? clockMinutes(departure) ?? 99999
+      }))
+      .sort((x, y) => x.sort - y.sort || Number(x.number) - Number(y.number));
 
-      result.innerHTML = `<div class="boarding-card">
-        <div class="boarding-head">
-          <div>
-            <div class="boarding-title">
-              <span class="train-no-pill">${esc(station.code)}</span>
-              <span>${esc(station.name)}</span>
-            </div>
-            <div class="meta-badges">
-              ${place ? `<span class="meta-pill">${esc(place)}</span>` : ""}
-              <span class="meta-pill">${rows.length} train${rows.length === 1 ? "" : "s"}</span>
-              <span class="meta-pill">Scheduled timetable, not live</span>
-            </div>
+    const place = [station.district, station.state].filter(Boolean).join(", ");
+    const body = rows
+      .map(
+        (row) => `<tr>
+          <td><strong>${esc(row.number)}</strong> ${esc(row.name)}</td>
+          <td>${esc(row.from)} → ${esc(row.to)}</td>
+          <td><strong>${esc(clockText(row.arrival))}</strong></td>
+          <td><strong>${esc(clockText(row.departure))}</strong></td>
+        </tr>`
+      )
+      .join("");
+
+    return `<div class="boarding-card">
+      <div class="boarding-head">
+        <div>
+          <div class="boarding-title">
+            <span class="train-no-pill">${esc(station.code)}</span>
+            <span>${esc(station.name)}</span>
+          </div>
+          <div class="meta-badges">
+            ${place ? `<span class="meta-pill">${esc(place)}</span>` : ""}
+            <span class="meta-pill">${rows.length} train${rows.length === 1 ? "" : "s"}</span>
+            <span class="meta-pill">Scheduled timetable, not live</span>
           </div>
         </div>
-        <div class="boarding-body">
-          ${rows.length
-            ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Train</th><th>Route</th><th>Arrives</th><th>Departs</th></tr></thead><tbody>${body}</tbody></table></div>`
-            : `<div class="metric"><small>Trains</small><strong>No trains found for this station.</strong></div>`}
+      </div>
+      <div class="boarding-body">
+        ${rows.length
+          ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Train</th><th>Route</th><th>Arrives</th><th>Departs</th></tr></thead><tbody>${body}</tbody></table></div>`
+          : `<div class="metric"><small>Trains</small><strong>No trains found for this station.</strong></div>`}
+      </div>
+    </div>`;
+  }
+
+  /* ---- Live board read straight from RailRadar's station page (same method as the Python version) ---- */
+  const RR_DAYS = { mon: 0, tue: 1, wed: 2, thu: 3, fri: 4, sat: 5, sun: 6 };
+  const rrClock = (iso) => (iso && String(iso).includes("T") ? String(iso).split("T")[1].slice(0, 5) : "");
+
+  function rrRunDays(raw) {
+    if (!Array.isArray(raw)) return { days: [], freq: "" };
+    const seen = [];
+    for (const d of raw) {
+      const key = String(d).trim().toLowerCase().slice(0, 3);
+      if (key in RR_DAYS && !seen.includes(key)) seen.push(key);
+    }
+    seen.sort((x, y) => RR_DAYS[x] - RR_DAYS[y]);
+    const n = seen.length;
+    const freq = n === 7 ? "Daily" : n === 1 ? "Weekly" : n === 2 ? "Bi-Weekly" : n === 3 ? "Tri-Weekly" : n ? `${n} Days/Wk` : "";
+    return { days: seen.map((d) => d[0].toUpperCase() + d.slice(1)), freq };
+  }
+
+  // JS has no raw_decode, so read one JSON object that starts at text[start] === "{"
+  function rrReadObject(text, start) {
+    let depth = 0;
+    let inString = false;
+    let escaped = false;
+    for (let i = start; i < text.length; i++) {
+      const c = text[i];
+      if (inString) {
+        if (escaped) escaped = false;
+        else if (c === "\\") escaped = true;
+        else if (c === '"') inString = false;
+      } else if (c === '"') inString = true;
+      else if (c === "{") depth++;
+      else if (c === "}" && --depth === 0) return JSON.parse(text.slice(start, i + 1));
+    }
+    throw new Error("unterminated JSON");
+  }
+
+  // Next.js hides the page data in self.__next_f.push([1,"..."]) script chunks
+  function rrFindBoard(html) {
+    let all = "";
+    for (const m of html.matchAll(/self\.__next_f\.push\(\[1,(.*?)\]\)\s*<\/script>/gs)) {
+      try { all += JSON.parse(m[1]); } catch { /* skip a bad chunk */ }
+    }
+    const at = all.search(/"window"\s*:\s*\{\s*"from"\s*:/);
+    if (at < 0) return null;
+    let start = -1;
+    for (const m of all.slice(0, at).matchAll(/\{\s*"station"\s*:/g)) start = m.index; // last one before "window"
+    return start < 0 ? null : rrReadObject(all, start);
+  }
+
+  function rrShape(board, code) {
+    const station = board.station || {};
+    const nameOf = (v) => (v && typeof v === "object" ? v.name || v.code || "" : String(v || ""));
+    const codeOf = (v) => String((v && typeof v === "object" ? v.code : v) || "").toUpperCase();
+    const trains = [];
+    for (const entry of board.trains || []) {
+      const tr = entry.train || {};
+      const st = entry.stop || {};
+      const lv = entry.live || {};
+      const number = String(tr.number || "").trim();
+      if (!number) continue;
+
+      const pf = String(st.platform || "").trim();
+      const arrRaw = String(st.arrival || "").trim();
+      const depRaw = String(st.departure || "").trim();
+      const arr = !arrRaw || arrRaw === "-" || codeOf(tr.source) === code ? "SRC" : arrRaw;
+      const dep = !depRaw || depRaw === "-" || codeOf(tr.destination) === code ? "DSTN" : depRaw;
+      const delay = parseInt(lv.delayMinutes, 10) || 0;
+      const liveType = String(lv.type || "").toLowerCase();
+      const status =
+        /cancel/.test(liveType) ? "cancelled" :
+        delay > 0 ? "late" :
+        delay < 0 ? "early" :
+        arr === "SRC" ? "departed" :
+        dep === "DSTN" ? "arrived" : "on_time";
+      const { days, freq } = rrRunDays(tr.runDays);
+      trains.push({
+        train_number: number,
+        train_name: tr.name || "",
+        category: tr.type || "",
+        origin: nameOf(tr.source),
+        destination: nameOf(tr.destination),
+        platform: pf && !["-", "–", "—"].includes(pf) ? `PF${pf}` : "",
+        scheduled_arrival: arr,
+        scheduled_departure: dep,
+        actual_arrival: arr !== "SRC" ? rrClock(lv.expectedArrivalTime) : "SRC",
+        actual_departure: dep !== "DSTN" ? rrClock(lv.expectedDepartureTime) : "DSTN",
+        delay_min: delay,
+        live_type: liveType,
+        run_days: days,
+        frequency: freq,
+        status
+      });
+    }
+    return {
+      found: true,
+      fetched_at: new Date().toISOString(),
+      station_code: code,
+      station_name: station.name || station.city || "",
+      window: board.window || {},
+      trains
+    };
+  }
+
+  async function fetchLiveProxy(code, hours) {
+    const url = new URL(`${LIVE_API}/api/station`);
+    url.searchParams.set("code", code);
+    url.searchParams.set("hours", hours);
+    let response;
+    try {
+      response = await fetch(url, { headers: { Accept: "application/json" } });
+    } catch {
+      throw new Error("Could not reach the live service.");
+    }
+    let data = null;
+    try { data = await response.json(); } catch { /* not JSON */ }
+    if (!data) throw new Error(`The live service returned HTTP ${response.status} with no data.`);
+    if (!response.ok || data.error) throw new Error(data.error || `Live request failed (${response.status}).`);
+    return data;
+  }
+
+  // 1) read RailRadar directly in the browser, 2) if that is blocked, use your own proxy (optional)
+  async function fetchLive(code, hours) {
+    let html = "";
+    let notFound = false;
+    try {
+      const response = await fetch(`https://railradar.in/station/${code.toLowerCase()}?hours=${hours}`);
+      if (response.status === 404) notFound = true;
+      else if (response.ok) html = await response.text();
+    } catch { /* blocked by the browser (CORS) or offline: try the proxy */ }
+    if (notFound) throw new Error(`Station code '${code}' not found.`);
+    if (html) {
+      let board = null;
+      try { board = rrFindBoard(html); } catch { board = null; }
+      if (board) return rrShape(board, code);
+    }
+    if (LIVE_API) return fetchLiveProxy(code, hours);
+    throw new Error("Could not read live data from RailRadar.");
+  }
+
+  function liveStatus(train) {
+    const n = Math.abs(train.delay_min || 0);
+    const labels = { "at-station": "At station", upcoming: "On the way", "not-started": "Not started yet" };
+    const sub = labels[train.live_type] || "";
+    switch (train.status) {
+      case "late": return { cls: "badge-rac", text: `Late ${n} min`, sub };
+      case "early": return { cls: "badge-cnf", text: `Early ${n} min`, sub };
+      case "cancelled": return { cls: "badge-wl", text: "Cancelled", sub: "" };
+      case "on_time": return { cls: "badge-cnf", text: "On time", sub };
+      case "departed": return { cls: "badge-info", text: "Starts here", sub };
+      case "arrived": return { cls: "badge-info", text: "Ends here", sub };
+      default: return { cls: "badge-info", text: "-", sub };
+    }
+  }
+
+  function liveTime(scheduled, expected) {
+    if (!scheduled || ["-", "SRC", "DSTN"].includes(scheduled)) return "—";
+    const moved = expected && !["SRC", "DSTN"].includes(expected) && expected !== scheduled;
+    return `<strong>${esc(scheduled)}</strong>${moved ? `<br><small>exp ${esc(expected)}</small>` : ""}`;
+  }
+
+  function liveBoardHtml(station, data) {
+    const trains = data.trains || [];
+    const from = String(data.window?.from || "").match(/(\d\d:\d\d)/)?.[1];
+    const to = String(data.window?.to || "").match(/(\d\d:\d\d)/)?.[1];
+    const updated = data.fetched_at ? new Date(data.fetched_at) : null;
+    const updatedText = updated && !Number.isNaN(updated.getTime())
+      ? updated.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      : "";
+    const place = [station.district, station.state].filter(Boolean).join(", ");
+
+    const body = trains
+      .map((train) => {
+        const status = liveStatus(train);
+        const runs = train.frequency === "Daily" ? "Daily" : (train.run_days || []).join(" ") || "—";
+        return `<tr>
+          <td><strong>${esc(train.train_number)}</strong> ${esc(train.train_name)}<br><small>${esc(String(train.category || "").replace(/_/g, " "))}</small></td>
+          <td>${esc(train.origin || "?")} → ${esc(train.destination || "?")}</td>
+          <td><strong>${esc(train.platform || "-")}</strong></td>
+          <td>${liveTime(train.scheduled_arrival, train.actual_arrival)}</td>
+          <td>${liveTime(train.scheduled_departure, train.actual_departure)}</td>
+          <td>${esc(runs)}</td>
+          <td><span class="status-badge ${status.cls}">${esc(status.text)}</span>${status.sub ? `<br><small>${esc(status.sub)}</small>` : ""}</td>
+        </tr>`;
+      })
+      .join("");
+
+    return `<div class="boarding-card">
+      <div class="boarding-head">
+        <div>
+          <div class="boarding-title">
+            <span class="train-no-pill">${esc(station.code)}</span>
+            <span>${esc(data.station_name || station.name)}</span>
+            <span class="status-badge badge-cnf">Live</span>
+          </div>
+          <div class="meta-badges">
+            ${place ? `<span class="meta-pill">${esc(place)}</span>` : ""}
+            <span class="meta-pill">${trains.length} train${trains.length === 1 ? "" : "s"}</span>
+            ${from && to ? `<span class="meta-pill">${esc(from)} – ${esc(to)}</span>` : ""}
+            ${updatedText ? `<span class="meta-pill">Updated ${esc(updatedText)}</span>` : ""}
+          </div>
         </div>
-      </div>`;
+      </div>
+      <div class="boarding-body">
+        ${trains.length
+          ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Train</th><th>Route</th><th>PF</th><th>Arrives</th><th>Departs</th><th>Runs</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>`
+          : `<div class="metric"><small>Trains</small><strong>No trains in this time window.</strong></div>`}
+      </div>
+    </div>`;
+  }
+
+  async function showStation(station) {
+    currentStation = station;
+    const result = $("station-result");
+    const mode = $("station-mode").value;
+    const notice = (text) => `<div class="result-card error" style="margin-bottom:12px">${esc(text)}</div>`;
+    result.innerHTML = `<div class="result-card loading">Loading trains for ${esc(station.code)}…</div>`;
+
+    let prefix = "";
+    if (mode !== "timetable") {
+      try {
+        result.innerHTML = liveBoardHtml(station, await fetchLive(station.code, mode));
+        return;
+      } catch (error) {
+        prefix = notice(`${error.message} Showing the offline timetable instead.`);
+      }
+    }
+    try {
+      result.innerHTML = prefix + (await staticBoardHtml(station));
     } catch (error) {
-      result.innerHTML = `<div class="result-card error">${esc(error.message)}</div>`;
+      result.innerHTML = prefix + `<div class="result-card error">${esc(error.message)}</div>`;
     }
   }
 
@@ -1217,6 +1446,8 @@
   }
 
   function resetStation() {
+    currentStation = null;
+    $("station-mode").value = "4";
     $("station-code").value = "";
     $("station-menu").classList.remove("open");
     $("station-result").innerHTML = "";
@@ -1345,6 +1576,7 @@
   $("refund-reset").addEventListener("click", () => resetTool("refund"));
   $("station-form").addEventListener("submit", checkStation);
   $("station-reset").addEventListener("click", resetStation);
+  $("station-mode").addEventListener("change", () => { if (currentStation) showStation(currentStation); });
 
   initTrainAutocomplete("fare");
   initTrainAutocomplete("refund");
