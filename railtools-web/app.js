@@ -7,6 +7,7 @@
   const STATIC = window.RailToolsStatic.createStaticApi({
     baseURL: new URL(document.querySelector('meta[name="rail-data-base"]')?.content || "data/", document.baseURI)
   });
+  const AVAIL = window.RailToolsAvailability.createAvailabilityClient();
   const state = {
     trains: [],
     catalogLoaded: false,
@@ -128,12 +129,15 @@
             number,
             name,
             nameLower: name.toLowerCase(),
-            search: `${number} ${name}`.toLowerCase()
+            search: `${number} ${name}`.toLowerCase(),
+            category: String(train.cat || train.category || "").trim(),
+            classes: train.classes || []
           };
         })
         .filter((train) => train.number);
       state.catalogLoaded = true;
       state.surcharges = catalog.surcharges || null;
+      populateTrainsCategories();
       ["fare", "refund"].forEach((k) => syncPay(k));
       autocompleteRefreshers.forEach((refresh) => refresh());
     } catch (error) {
@@ -374,7 +378,7 @@
   }
 
   function setTab(tab, updateHash = true) {
-    const valid = ["fare", "refund", "pnr", "station"].includes(tab) ? tab : "fare";
+    const valid = ["fare", "refund", "pnr", "station", "trains"].includes(tab) ? tab : "fare";
     document.querySelectorAll(".tab").forEach((button) => {
       button.classList.toggle("active", button.dataset.tab === valid);
     });
@@ -1035,9 +1039,7 @@
     return stationIndex.find((station) => station.code === firstWord) || searchStations(text, 1)[0] || null;
   }
 
-  function initStationAutocomplete() {
-    const input = $("station-code");
-    const menu = $("station-menu");
+  function bindStationAutocomplete(input, menu, onPick) {
     if (!input || !menu) return;
 
     let matches = [];
@@ -1052,7 +1054,7 @@
     function pick(station) {
       input.value = `${station.code} - ${station.name}`;
       close();
-      showStation(station);
+      if (onPick) onPick(station);
     }
 
     function highlight(index) {
@@ -1117,6 +1119,12 @@
     document.addEventListener("click", (event) => {
       if (!input.contains(event.target) && !menu.contains(event.target)) close();
     });
+  }
+
+  function initStationAutocomplete() {
+    bindStationAutocomplete($("station-code"), $("station-menu"), (station) => showStation(station));
+    bindStationAutocomplete($("trains-from"), $("trains-from-menu"), () => {});
+    bindStationAutocomplete($("trains-to"), $("trains-to-menu"), () => {});
   }
 
   const clockMatch = (text) => String(text || "").match(/\b(\d{1,2}):(\d{2})\b/);
@@ -1429,6 +1437,238 @@
     $("station-result").innerHTML = "";
   }
 
+  /* ---- Trains between stations (static timetable) + seat availability (ConfirmTKT) ---- */
+  let lastTrainsSearch = null;
+
+  function populateTrainsCategories() {
+    const select = $("trains-category");
+    if (!select || select.options.length > 1) return;
+    const categories = [...new Set(state.trains.map((train) => train.category).filter(Boolean))].sort();
+    select.innerHTML =
+      `<option value="">All categories</option>` +
+      categories.map((category) => `<option value="${esc(category)}">${esc(category)}</option>`).join("");
+  }
+
+  function tomorrowDateValue() {
+    const date = new Date();
+    date.setDate(date.getDate() + 1);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  }
+
+  async function resolveTrainsStation(inputId) {
+    await loadStationIndex();
+    const input = $(inputId);
+    const station = resolveStation(input.value || "");
+    if (!station) return null;
+    input.value = `${station.code} - ${station.name}`;
+    return station.code;
+  }
+
+  function trainCardTime(text) {
+    return !text || text === "-" ? "—" : String(text);
+  }
+
+  function renderTrainsResults(search) {
+    const result = $("trains-result");
+    const list = search.trains || [];
+
+    if (!list.length) {
+      result.innerHTML = `<div class="boarding-card"><div class="boarding-body"><div class="result-card" style="border:0">No direct trains found for ${esc(search.from)} → ${esc(search.to)}. Try a nearby junction or clear the category filter.</div></div></div>`;
+      return;
+    }
+
+    result.innerHTML = `<div class="boarding-card">
+      <div class="boarding-head">
+        <div class="boarding-title"><span>${esc(search.from)} → ${esc(search.to)}</span></div>
+        <div class="meta-badges">
+          <span class="meta-pill">${list.length} direct train${list.length === 1 ? "" : "s"}</span>
+          <span class="meta-pill">Date: ${esc(search.date || "")}</span>
+          <span class="meta-pill">Quota: ${esc(search.quota || "GN")}</span>
+        </div>
+      </div>
+      <div class="boarding-body">
+        <div class="trains-list">
+        ${list.map((train) => {
+          const classes = train.classes && train.classes.length ? train.classes : ["1A", "2A", "3A", "SL"];
+          return `<div class="boarding-card" data-train-row="${esc(train.train_number)}">
+            <div class="boarding-body" style="padding:16px 20px">
+              <div class="train-card-head">
+                <div>
+                  <div class="boarding-title" style="color:var(--ink)">
+                    <button type="button" class="train-no-pill" data-open-fare="${esc(train.train_number)}" title="Open in Fare calculator">${esc(train.train_number)}</button>
+                    <strong>${esc(train.train_name)}</strong>
+                    <span class="status-badge badge-info">${esc(train.category || "")}</span>
+                  </div>
+                  <div class="train-route-line">
+                    <strong>${esc(train.from_station)}</strong> ${esc(trainCardTime(train.from_departure || train.from_arrival))}
+                    <span> ── ${esc(train.duration || "?")} (${esc(train.distance_km)} km) ──▶ </span>
+                    <strong>${esc(train.to_station)}</strong> ${esc(trainCardTime(train.to_arrival || train.to_departure))}
+                  </div>
+                </div>
+                <div class="train-card-actions">
+                  <button type="button" class="chip-btn" data-row-fare="${esc(train.train_number)}">Fare</button>
+                  <button type="button" class="chip-btn" data-row-all="${esc(train.train_number)}">All Classes</button>
+                </div>
+              </div>
+              <div class="chip-row" style="margin-top:10px">
+                <span class="chip-label">Check seats:</span>
+                ${classes.map((cls) => `<button type="button" class="chip-btn" data-check-cls="${esc(cls)}" data-train="${esc(train.train_number)}">${esc(cls)}</button>`).join("")}
+              </div>
+              <div class="avail-mount" id="avail-${esc(train.train_number)}"></div>
+            </div>
+          </div>`;
+        }).join("")}
+        </div>
+      </div>
+    </div>`;
+
+    const jumpToFare = async (train) => {
+      $("fare-train").value = train.train_number;
+      setTab("fare");
+      const loaded = await loadTrainRoute("fare", { force: true });
+      if (!loaded) return;
+      $("fare-from").value = search.from;
+      populateTo("fare", search.from);
+      $("fare-to").value = search.to;
+      if (search.date) $("fare-date").value = search.date;
+      $("fare-quota").value = search.quota === "TQ" ? "TATKAL" : "GN";
+      $("fare-class").value = (train.classes || [])[0] || "";
+      if ($("fare-from").value && $("fare-to").value && $("fare-class").value) {
+        $("fare-form").requestSubmit();
+      }
+    };
+
+    result.querySelectorAll("[data-open-fare]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const train = list.find((item) => item.train_number === button.dataset.openFare);
+        if (train) jumpToFare(train);
+      });
+    });
+    result.querySelectorAll("[data-row-fare]").forEach((button) => {
+      button.addEventListener("click", () => {
+        const train = list.find((item) => item.train_number === button.dataset.rowFare);
+        if (train) jumpToFare(train);
+      });
+    });
+    result.querySelectorAll("[data-check-cls]").forEach((button) => {
+      button.addEventListener("click", () => {
+        fetchInlineAvailability(button.dataset.train, search.from, search.to, search.date, button.dataset.checkCls, search.quota);
+      });
+    });
+    result.querySelectorAll("[data-row-all]").forEach((button) => {
+      button.addEventListener("click", () => {
+        fetchInlineAvailability(button.dataset.rowAll, search.from, search.to, search.date, "ALL", search.quota);
+      });
+    });
+  }
+
+  async function searchTrainsBetween(event) {
+    event.preventDefault();
+    const result = $("trains-result");
+    let fromCode = null;
+    let toCode = null;
+    try {
+      fromCode = await resolveTrainsStation("trains-from");
+      toCode = await resolveTrainsStation("trains-to");
+    } catch (error) {
+      result.innerHTML = `<div class="result-card error">${esc(error.message)}</div>`;
+      return;
+    }
+    if (!fromCode || !toCode) {
+      result.innerHTML = `<div class="result-card error">Choose a from and to station, for example NDLS → BCT.</div>`;
+      return;
+    }
+    if (fromCode === toCode) {
+      result.innerHTML = `<div class="result-card error">From and to stations must be different.</div>`;
+      return;
+    }
+
+    result.innerHTML = `<div class="result-card loading">Searching the static timetable…</div>`;
+    try {
+      const category = $("trains-category").value || null;
+      const trains = await STATIC.findTrainsBetween(fromCode, toCode, category);
+      lastTrainsSearch = {
+        from: fromCode,
+        to: toCode,
+        date: $("trains-date").value || tomorrowDateValue(),
+        quota: $("trains-quota").value || "GN",
+        trains
+      };
+      renderTrainsResults(lastTrainsSearch);
+    } catch (error) {
+      result.innerHTML = `<div class="result-card error">${esc(error.message)}</div>`;
+    }
+  }
+
+  function availabilityBadge(status) {
+    const text = String(status || "—").toUpperCase();
+    if (text.startsWith("AVBL") || text.startsWith("CURR") || text.startsWith("CNF")) return "badge-cnf";
+    if (text.startsWith("WL") || text.startsWith("RAC")) return "badge-rac";
+    if (text.startsWith("REGRET") || text.startsWith("CANCELLED") || text === "ERR") return "badge-wl";
+    return "badge-info";
+  }
+
+  function renderAvailabilityClass(clsCode, info) {
+    if (!info || info.error) {
+      return `<div class="avail-class"><strong>${esc(clsCode)}:</strong> <span>${esc((info && info.error) || "Unavailable")}</span></div>`;
+    }
+    const route = [info.from_stn_name, info.to_stn_name].filter(Boolean).join(" → ");
+    const tiles = (info.dates || []).map((dt) => {
+      const prob = dt.cp_percentage !== null && dt.cp_percentage !== undefined
+        ? `${dt.cp_percentage}% odds`
+        : (dt.cp_perc || dt.cp_prob || "");
+      return `<div class="avail-tile">
+        <div class="avail-tile-date">${esc(dt.date_label || dt.date || "")}</div>
+        <div class="avail-tile-status"><span class="status-badge ${availabilityBadge(dt.status)}">${esc(dt.status || dt.raw_status || "—")}</span></div>
+        <div class="avail-tile-meta">
+          <span>${dt.total_fare ? inr(dt.total_fare) : "Fare N/A"}</span>
+          ${prob ? `<span>${esc(prob)}</span>` : ""}
+        </div>
+      </div>`;
+    }).join("");
+
+    return `<div class="avail-class">
+      <div class="avail-class-head">
+        <strong>Class ${esc(clsCode)}${info.quota ? ` · ${esc(info.quota)}` : ""}</strong>
+        ${route ? `<span>${esc(route)}</span>` : ""}
+      </div>
+      <div class="avail-grid">${tiles}</div>
+    </div>`;
+  }
+
+  async function fetchInlineAvailability(trainNo, fromCode, toCode, dateStr, clsCode, quota) {
+    const mount = document.getElementById(`avail-${trainNo}`);
+    if (!mount) return;
+    mount.innerHTML = `<div class="avail-box">Checking ${clsCode === "ALL" ? "all classes" : clsCode} for ${esc(trainNo)}…</div>`;
+    try {
+      if (clsCode === "ALL") {
+        const train = (lastTrainsSearch?.trains || []).find((item) => item.train_number === trainNo);
+        const classes = train && train.classes && train.classes.length ? train.classes : ["1A", "2A", "3A", "SL"];
+        const byClass = await AVAIL.getAllClasses(trainNo, fromCode, toCode, dateStr, classes, quota);
+        mount.innerHTML = `<div class="avail-box">${Object.entries(byClass).map(([cls, info]) => renderAvailabilityClass(cls, info)).join("")}</div>`;
+      } else {
+        const data = await AVAIL.getAvailability(trainNo, fromCode, toCode, dateStr, clsCode, quota);
+        mount.innerHTML = data.error
+          ? `<div class="avail-box"><div class="result-card error">${esc(data.error)}</div></div>`
+          : `<div class="avail-box">${renderAvailabilityClass(clsCode, data)}</div>`;
+      }
+    } catch (error) {
+      mount.innerHTML = `<div class="avail-box"><div class="result-card error">${esc(error.message)}</div></div>`;
+    }
+  }
+
+  function resetTrains() {
+    $("trains-from").value = "";
+    $("trains-to").value = "";
+    $("trains-date").value = tomorrowDateValue();
+    $("trains-quota").value = "GN";
+    $("trains-category").selectedIndex = 0;
+    $("trains-result").innerHTML = "";
+    lastTrainsSearch = null;
+    AVAIL.clearCache();
+  }
+
   async function checkPnr(event) {
     event.preventDefault();
     const pnr = getPnrValue();
@@ -1553,6 +1793,14 @@
   $("station-form").addEventListener("submit", checkStation);
   $("station-reset").addEventListener("click", resetStation);
   $("station-mode").addEventListener("change", () => { if (currentStation) showStation(currentStation); });
+  $("trains-form").addEventListener("submit", searchTrainsBetween);
+  $("trains-reset").addEventListener("click", resetTrains);
+  $("trains-swap").addEventListener("click", () => {
+    const fromInput = $("trains-from");
+    const toInput = $("trains-to");
+    [fromInput.value, toInput.value] = [toInput.value, fromInput.value];
+  });
+  $("trains-date").value = tomorrowDateValue();
 
   initTrainAutocomplete("fare");
   initTrainAutocomplete("refund");

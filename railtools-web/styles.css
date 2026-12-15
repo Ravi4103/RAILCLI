@@ -931,6 +931,11 @@ input:focus {
     color: var(--blue-d)
 }
 
+button.train-no-pill {
+    border: 0;
+    cursor: pointer
+}
+
 .meta-badges {
     display: flex;
     flex-wrap: wrap;
@@ -1028,6 +1033,95 @@ input:focus {
     background: var(--soft);
     border-radius: 10px;
     padding: 14px
+}
+
+.trains-list {
+    display: grid;
+    gap: 12px
+}
+
+.train-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap
+}
+
+.train-card-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap
+}
+
+.train-route-line {
+    margin-top: 6px;
+    font-size: 13px;
+    color: var(--muted)
+}
+
+.avail-mount {
+    margin-top: 4px
+}
+
+.avail-box {
+    margin-top: 10px;
+    background: var(--soft);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 12px 14px
+}
+
+.avail-class {
+    margin-bottom: 12px
+}
+
+.avail-class:last-child {
+    margin-bottom: 0
+}
+
+.avail-class-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+    font-size: 13px;
+    color: var(--muted)
+}
+
+.avail-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    gap: 8px
+}
+
+.avail-tile {
+    background: #fff;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 10px;
+    text-align: center
+}
+
+.avail-tile-date {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--muted)
+}
+
+.avail-tile-status {
+    margin: 6px 0
+}
+
+.avail-tile-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink)
 }
 
 #toast {

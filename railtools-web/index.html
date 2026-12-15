@@ -6,7 +6,7 @@
   <meta name="rail-api-base" content="">
   <meta name="rail-data-base" content="data/">
   <meta name="rail-live-api" content="">
-  <title>RailTools · Fare, Refund &amp; PNR</title>
+  <title>RailTools · Fare, Refund, PNR, Station &amp; Trains</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -22,6 +22,7 @@
       <button class="tab" data-tab="refund" type="button">Refund</button>
       <button class="tab" data-tab="pnr" type="button">PNR status</button>
       <button class="tab" data-tab="station" type="button">Station</button>
+      <button class="tab" data-tab="trains" type="button">Trains + Seats</button>
     </nav>
   </header>
 
@@ -185,11 +186,60 @@
         <div id="station-result" class="result" data-empty="Search a station to see every train that stops there."></div>
       </div>
     </section>
+
+    <!-- TRAINS + SEAT AVAILABILITY -->
+    <section class="tool" id="trains-tool">
+      <div class="pnr-wrap">
+        <form id="trains-form" class="panel" autocomplete="off">
+          <h1>Find trains &amp; check seats</h1>
+          <div class="field">
+            <label class="lbl" for="trains-from">From station</label>
+            <div class="combo-wrap">
+              <input id="trains-from" type="text" placeholder="NDLS or New Delhi" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="trains-from-menu" required>
+              <div id="trains-from-menu" class="combo-menu" role="listbox"></div>
+            </div>
+          </div>
+          <div class="pnr-btns">
+            <button id="trains-swap" class="secondary-button" type="button">⇅ Swap stations</button>
+          </div>
+          <div class="field">
+            <label class="lbl" for="trains-to">To station</label>
+            <div class="combo-wrap">
+              <input id="trains-to" type="text" placeholder="BCT or Mumbai Central" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="trains-to-menu" required>
+              <div id="trains-to-menu" class="combo-menu" role="listbox"></div>
+            </div>
+          </div>
+          <div class="row">
+            <div class="field"><label class="lbl" for="trains-date">Journey date</label><input id="trains-date" type="date" required></div>
+            <div class="field"><span class="lbl">Quota</span>
+              <select id="trains-quota">
+                <option value="GN">General</option>
+                <option value="TQ">Tatkal</option>
+                <option value="LD">Ladies</option>
+                <option value="SS">Senior Citizen</option>
+                <option value="PH">Physically Handicapped</option>
+                <option value="DP">Duty Pass</option>
+              </select>
+            </div>
+          </div>
+          <div class="field"><span class="lbl">Train category</span>
+            <select id="trains-category"><option value="">All categories</option></select>
+          </div>
+          <div class="pnr-btns">
+            <button class="primary" type="submit">Find trains</button>
+            <button id="trains-reset" class="secondary-button" type="button">Reset</button>
+          </div>
+          <p class="lbl">Tip: tap a class pill on any train to load its live 6-day availability and confirmation odds.</p>
+        </form>
+        <div id="trains-result" class="result" data-empty="Search a route to list direct trains from the static timetable, then expand live seat availability per class."></div>
+      </div>
+    </section>
   </main>
 
   <div id="toast" role="status" aria-live="polite"></div>
   <script src="select.js"></script>
   <script src="static-api.js"></script>
+  <script src="availability-api.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

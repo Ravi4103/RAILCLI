@@ -429,11 +429,104 @@
     return { calculateFare, calculateRefund };
   }
 
+  const CATEGORY_RANK = {
+    Rajdhani: 0, Duronto: 1, Shatabdi: 2, "Vande Bharat": 3, "Jan Shatabdi": 4,
+    "Garib Rath": 5, Humsafar: 6, Superfast: 7, "Express/Mail": 8, Suvidha: 9,
+    "Amrit Bharat": 10, "Namo Bharat RRTS": 11, "Passenger/Local": 12
+  };
+
+  function parseTimeMinutes(text) {
+    const value = String(text || "").trim();
+    if (!value || value === "-" || value === "SRC" || value === "DSTN") return null;
+    const dayMatch = value.match(/(\d{1,2}):(\d{2})\s*\(Day\s*(\d+)\)/);
+    if (dayMatch) return (Number(dayMatch[3]) - 1) * 1440 + Number(dayMatch[1]) * 60 + Number(dayMatch[2]);
+    const plain = value.match(/^(\d{1,2}):(\d{2})$/);
+    return plain ? Number(plain[1]) * 60 + Number(plain[2]) : null;
+  }
+
+  function durationString(fromTime, toTime) {
+    if (fromTime === null || toTime === null) return "";
+    const diff = toTime - fromTime;
+    if (diff < 0) return "";
+    const h = Math.floor(diff / 60);
+    const m = diff % 60;
+    return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+  }
+
+  // Port of TrainsBetweenStations.find_trains (src/services/train_between.py):
+  // intersect the trains serving both stations, then load only those candidates.
+  async function findTrainsBetween(fromStation, toStation, { getTrain, getStationTrains, category = null } = {}) {
+    const fromCode = String(fromStation || "").trim().toUpperCase();
+    const toCode = String(toStation || "").trim().toUpperCase();
+    if (!fromCode || !toCode || fromCode === toCode) return [];
+
+    const [fromStops, toStops] = await Promise.all([
+      getStationTrains(fromCode),
+      getStationTrains(toCode)
+    ]);
+    const toNumbers = new Set((toStops || []).map((entry) => String(entry[0])));
+    const candidates = [...new Set((fromStops || []).map((entry) => String(entry[0])))]
+      .filter((number) => toNumbers.has(number));
+
+    const trains = await Promise.all(candidates.map((number) => getTrain(number)));
+    const results = [];
+
+    trains.forEach((train, index) => {
+      if (!train) return;
+      if (category && train.category !== category) return;
+      const route = train.route || [];
+      let fromIdx = null;
+      let toIdx = null;
+      route.forEach((stop, i) => {
+        const code = String(stop.station_code || "").trim().toUpperCase();
+        if (code === fromCode && fromIdx === null) fromIdx = i;
+        if (code === toCode) toIdx = i;
+      });
+      if (fromIdx === null || toIdx === null || fromIdx >= toIdx) return;
+
+      const fromStop = route[fromIdx];
+      const toStop = route[toIdx];
+      const distance = Math.abs(Number(toStop.distance_km || 0) - Number(fromStop.distance_km || 0));
+      if (!distance) return;
+
+      const fromArrival = fromStop.arrival || "";
+      const fromDeparture = fromStop.departure || "";
+      const toArrival = toStop.arrival || "";
+      const toDeparture = toStop.departure || "";
+      const fromTime = parseTimeMinutes(fromArrival && fromArrival !== "-" ? fromArrival : fromDeparture);
+      const toTime = parseTimeMinutes(toArrival && toArrival !== "-" ? toArrival : toDeparture);
+
+      results.push({
+        train_number: String(train.train_number || candidates[index]),
+        train_name: train.train_name || "",
+        category: train.category || "",
+        classes: train.classes || [],
+        origin: route[0]?.station_code || "",
+        destination: route[route.length - 1]?.station_code || "",
+        from_station: fromCode,
+        to_station: toCode,
+        from_arrival: fromArrival,
+        from_departure: fromDeparture,
+        to_arrival: toArrival,
+        to_departure: toDeparture,
+        distance_km: distance,
+        duration: durationString(fromTime, toTime)
+      });
+    });
+
+    results.sort((a, b) =>
+      (CATEGORY_RANK[a.category] ?? 99) - (CATEGORY_RANK[b.category] ?? 99) ||
+      Number(a.train_number) - Number(b.train_number)
+    );
+    return results;
+  }
+
   function createStaticApi({ baseURL, fetchImpl = globalThis.fetch } = {}) {
     const rootURL = baseURL || new URL("data/", globalThis.document?.baseURI || "http://localhost/");
     let catalogPromise;
     let configPromise;
     const shardPromises = new Map();
+    const stationShardPromises = new Map();
     let engine;
 
     async function fetchJSON(relativePath) {
@@ -472,9 +565,23 @@
       return trains[trainNumber] || null;
     }
 
+    async function loadStationTrains(code) {
+      const stationCode = String(code || "").trim().toUpperCase();
+      const shard = stationCode.slice(0, 2);
+      if (!stationShardPromises.has(shard)) {
+        stationShardPromises.set(shard, fetchJSON(`stations/${shard}.json`));
+      }
+      const stations = await stationShardPromises.get(shard);
+      return stations[stationCode] || [];
+    }
+
     return {
       loadCatalog,
       loadTrain,
+      loadStationTrains,
+      findTrainsBetween(from, to, category = null) {
+        return findTrainsBetween(from, to, { getTrain: loadTrain, getStationTrains: loadStationTrains, category });
+      },
       async calculateFare(params) {
         await loadConfig();
         return engine.calculateFare(params);
@@ -486,5 +593,5 @@
     };
   }
 
-  return { createFareEngine, createStaticApi, pyRound };
+  return { createFareEngine, createStaticApi, pyRound, findTrainsBetween };
 });
