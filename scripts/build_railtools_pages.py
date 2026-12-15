@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 TRAIN_DATA = ROOT / "data" / "Trains"
 REFERENCE_DATA = ROOT / "data" / "reference"
 PROCESSED_DATA = ROOT / "data" / "processed"
+STATION_DATA = PROCESSED_DATA / "stations_letter-wise_data"
 
 FILE_CATEGORIES = {
     "Amrit_Bharat.json": "Amrit Bharat",
@@ -41,6 +42,35 @@ def write_json(path: Path, value: object) -> None:
     )
 
 
+def build_stations(
+    output_dir: Path,
+    stops: dict[str, dict[str, list]],
+    route_names: dict[str, str],
+) -> None:
+    """Write data/station-index.json and data/stations/<first 2 letters>.json."""
+    meta: dict[str, dict] = {}
+    for path in sorted(STATION_DATA.glob("stations_*.json")):
+        for row in read_json(path):
+            meta[str(row.get("code", "")).strip().upper()] = row
+
+    index: list[list] = []
+    shards: dict[str, dict[str, list]] = {}
+    for code in sorted(stops):
+        info = meta.get(code, {})
+        index.append([
+            code,
+            info.get("name") or route_names.get(code, code),
+            info.get("district", ""),
+            info.get("state", ""),
+            len(stops[code]),
+        ])
+        shards.setdefault(code[:2], {})[code] = list(stops[code].values())
+
+    write_json(output_dir / "data" / "station-index.json", {"stations": index})
+    for shard, stations in shards.items():
+        write_json(output_dir / "data" / "stations" / f"{shard}.json", stations)
+
+
 def build(output_dir: Path) -> None:
     shutil.copytree(ROOT / "railtools-web", output_dir, dirs_exist_ok=True)
 
@@ -53,6 +83,8 @@ def build(output_dir: Path) -> None:
 
     index: list[dict] = []
     train_shards: dict[str, dict[str, dict]] = {}
+    stops: dict[str, dict[str, list]] = {}
+    route_names: dict[str, str] = {}
     for path in sorted(TRAIN_DATA.glob("*.json")):
         file_category = FILE_CATEGORIES.get(path.name)
         if not file_category:
@@ -86,6 +118,18 @@ def build(output_dir: Path) -> None:
             shard = number[:2] if len(number) >= 2 else number
             train_shards.setdefault(shard, {})[number] = train
 
+            if route:
+                first_code = str(route[0]["station_code"]).strip().upper()
+                last_code = str(route[-1]["station_code"]).strip().upper()
+                for stop in route:
+                    code = str(stop["station_code"]).strip().upper()
+                    if not code or code == "-":
+                        continue
+                    route_names.setdefault(code, stop["station_name"])
+                    stops.setdefault(code, {})[number] = [
+                        number, stop["arrival"], stop["departure"], first_code, last_code,
+                    ]
+
     index.sort(key=lambda train: train["n"])
     write_json(output_dir / "data" / "train-index.json", {"trains": index})
     for shard, trains in train_shards.items():
@@ -97,6 +141,7 @@ def build(output_dir: Path) -> None:
         "tatkal_rules": read_json(REFERENCE_DATA / "tatkal_rules.json"),
     }
     write_json(output_dir / "data" / "config.json", config)
+    build_stations(output_dir, stops, route_names)
 
 
 def main() -> None:
