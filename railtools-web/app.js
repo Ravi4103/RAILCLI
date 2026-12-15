@@ -3,7 +3,6 @@
 
   const configured = (document.querySelector('meta[name="rail-api-base"]')?.content || "").trim().replace(/\/+$/, "");
   const API = configured || (location.protocol === "file:" ? "http://127.0.0.1:8765" : "");
-  const LIVE_API = (document.querySelector('meta[name="rail-live-api"]')?.content || "").trim().replace(/\/+$/, "");
   const STATIC = window.RailToolsStatic.createStaticApi({
     baseURL: new URL(document.querySelector('meta[name="rail-data-base"]')?.content || "data/", document.baseURI)
   });
@@ -976,90 +975,217 @@
     return ctParse(node, pnr);
   }
 
-  /* ---- Live station board (data comes from the live-api function on Vercel) ---- */
-  async function fetchStation(code, hours) {
-    if (!LIVE_API) {
-      throw new Error("Station board is not set up yet. Put your Vercel URL in the rail-live-api setting in index.html.");
-    }
-    const url = new URL(`${LIVE_API}/api/station`);
-    url.searchParams.set("code", code);
-    url.searchParams.set("hours", hours);
-    let response;
-    try {
-      response = await fetch(url, { headers: { Accept: "application/json" } });
-    } catch {
-      throw new Error("Could not reach the station service. Try again later.");
-    }
-    let data = null;
-    try { data = await response.json(); } catch { /* not JSON */ }
-    if (!data) throw new Error(`Station service returned HTTP ${response.status} with no data.`);
-    if (!response.ok || data.error) throw new Error(data.error || `Request failed (${response.status})`);
-    return data;
+  /* ---- Station timetable from static data (data/station-index.json + data/stations/<XX>.json) ---- */
+  const DATA_BASE = new URL(document.querySelector('meta[name="rail-data-base"]')?.content || "data/", document.baseURI);
+  let stationIndex = null;
+  let stationIndexPromise = null;
+  const stationShards = new Map();
+
+  async function loadStaticJson(path) {
+    const response = await fetch(new URL(path, DATA_BASE), { headers: { Accept: "application/json" } });
+    if (!response.ok) throw new Error(`Could not load station data (${response.status}).`);
+    return response.json();
   }
 
-  function stationStatus(train) {
-    switch (train.status) {
-      case "late": return { cls: "badge-rac", text: `Late ${train.delay_min} min` };
-      case "cancelled": return { cls: "badge-wl", text: "Cancelled" };
-      case "on_time": return { cls: "badge-cnf", text: "On time" };
-      case "departed": return { cls: "badge-info", text: "Starts here" };
-      case "arrived": return { cls: "badge-info", text: "Ends here" };
-      default: return { cls: "badge-info", text: "-" };
-    }
-  }
-
-  function stationTime(scheduled, expected) {
-    if (!scheduled || ["-", "SRC", "DSTN"].includes(scheduled)) return "—";
-    const late = expected && !["SRC", "DSTN"].includes(expected) && expected !== scheduled;
-    return `<strong>${esc(scheduled)}</strong>${late ? `<br><small>exp ${esc(expected)}</small>` : ""}`;
-  }
-
-  async function checkStation(event) {
-    event.preventDefault();
-    const code = $("station-code").value.trim().toUpperCase();
-    const result = $("station-result");
-    if (!/^[A-Z0-9]{1,10}$/.test(code)) {
-      result.innerHTML = `<div class="result-card error">Enter a station code, for example TNKU.</div>`;
-      return;
-    }
-    result.innerHTML = `<div class="result-card loading">Fetching live station board…</div>`;
-    try {
-      const data = await fetchStation(code, $("station-hours").value);
-      const trains = data.trains || [];
-      const from = String(data.window?.from || "").match(/T(\d\d:\d\d)/)?.[1];
-      const to = String(data.window?.to || "").match(/T(\d\d:\d\d)/)?.[1];
-
-      const rows = trains
-        .map((train) => {
-          const status = stationStatus(train);
-          return `<tr>
-            <td><strong>${esc(train.train_number)}</strong> ${esc(train.train_name)}<br><small>${esc(String(train.category || "").replace(/_/g, " "))}</small></td>
-            <td>${esc(train.origin || "?")} → ${esc(train.destination || "?")}</td>
-            <td><strong>${esc(train.platform || "-")}</strong></td>
-            <td>${stationTime(train.scheduled_arrival, train.actual_arrival)}</td>
-            <td>${stationTime(train.scheduled_departure, train.actual_departure)}</td>
-            <td><span class="status-badge ${status.cls}">${esc(status.text)}</span></td>
-          </tr>`;
+  function loadStationIndex() {
+    if (!stationIndexPromise) {
+      stationIndexPromise = loadStaticJson("station-index.json")
+        .then((data) => {
+          stationIndex = (data.stations || []).map(([code, name, district, state, count]) => ({
+            code,
+            name,
+            district,
+            state,
+            count,
+            nameLower: String(name).toLowerCase(),
+            search: `${code} ${name}`.toLowerCase()
+          }));
+          return stationIndex;
         })
+        .catch((error) => {
+          stationIndexPromise = null; // try again next time
+          throw error;
+        });
+    }
+    return stationIndexPromise;
+  }
+
+  function searchStations(rawQuery, limit = 20) {
+    const q = String(rawQuery || "").replace(/[-–—]+/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!q || !stationIndex) return [];
+    const code = q.toUpperCase();
+    const tokens = q.split(" ");
+    const exact = [];
+    const prefix = [];
+    const contains = [];
+    for (const station of stationIndex) {
+      if (station.code === code) exact.push(station);
+      else if (station.code.startsWith(code) || station.nameLower.startsWith(q)) prefix.push(station);
+      else if (tokens.every((token) => station.search.includes(token))) contains.push(station);
+    }
+    const busiestFirst = (list) => list.sort((x, y) => y.count - x.count);
+    return [...exact, ...busiestFirst(prefix), ...busiestFirst(contains)].slice(0, limit);
+  }
+
+  function resolveStation(value) {
+    const text = String(value || "").trim();
+    if (!text || !stationIndex) return null;
+    const firstWord = text.toUpperCase().match(/^[A-Z0-9]+/)?.[0];
+    return stationIndex.find((station) => station.code === firstWord) || searchStations(text, 1)[0] || null;
+  }
+
+  function initStationAutocomplete() {
+    const input = $("station-code");
+    const menu = $("station-menu");
+    if (!input || !menu) return;
+
+    let matches = [];
+    let activeIndex = -1;
+
+    function close() {
+      menu.classList.remove("open");
+      input.setAttribute("aria-expanded", "false");
+      activeIndex = -1;
+    }
+
+    function pick(station) {
+      input.value = `${station.code} - ${station.name}`;
+      close();
+      showStation(station);
+    }
+
+    function highlight(index) {
+      const items = [...menu.querySelectorAll(".combo-item")];
+      if (!items.length) return;
+      activeIndex = (index + items.length) % items.length;
+      items.forEach((el, i) => el.classList.toggle("active", i === activeIndex));
+      items[activeIndex].scrollIntoView({ block: "nearest" });
+    }
+
+    async function render() {
+      menu.classList.add("open");
+      input.setAttribute("aria-expanded", "true");
+      if (!stationIndex) {
+        menu.innerHTML = `<div class="combo-empty">Loading stations…</div>`;
+        try { await loadStationIndex(); }
+        catch (error) {
+          menu.innerHTML = `<div class="combo-empty">${esc(error.message)}</div>`;
+          return;
+        }
+      }
+      matches = searchStations(input.value, 20);
+      activeIndex = -1;
+      menu.innerHTML = !input.value.trim()
+        ? `<div class="combo-empty">Type a station name or code</div>`
+        : matches.length
+        ? matches
+            .map(
+              (station, idx) => `<button type="button" class="combo-item" role="option" data-idx="${idx}">
+                <span class="combo-num">${esc(station.code)}</span>
+                <span class="combo-name">${esc(station.name)}${station.state ? ` · ${esc(station.state)}` : ""}</span>
+              </button>`
+            )
+            .join("")
+        : `<div class="combo-empty">No matching stations found</div>`;
+    }
+
+    input.addEventListener("focus", render);
+    input.addEventListener("input", render);
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (!menu.classList.contains("open")) render();
+        highlight(activeIndex + 1);
+      } else if (event.key === "ArrowUp") {
+        event.preventDefault();
+        highlight(activeIndex - 1);
+      } else if (event.key === "Enter" && menu.classList.contains("open") && activeIndex >= 0 && matches[activeIndex]) {
+        event.preventDefault();
+        pick(matches[activeIndex]);
+      } else if (event.key === "Escape") {
+        close();
+      }
+    });
+    menu.addEventListener("mousedown", (event) => {
+      const btn = event.target.closest(".combo-item");
+      if (!btn) return;
+      event.preventDefault();
+      const station = matches[Number(btn.dataset.idx)];
+      if (station) pick(station);
+    });
+    document.addEventListener("click", (event) => {
+      if (!input.contains(event.target) && !menu.contains(event.target)) close();
+    });
+  }
+
+  const clockMatch = (text) => String(text || "").match(/\b(\d{1,2}):(\d{2})\b/);
+  const clockText = (text) => {
+    const m = clockMatch(text);
+    return m ? `${m[1].padStart(2, "0")}:${m[2]}` : "—";
+  };
+  const clockMinutes = (text) => {
+    const m = clockMatch(text);
+    return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+  };
+
+  async function showStation(station) {
+    const result = $("station-result");
+    result.innerHTML = `<div class="result-card loading">Loading trains for ${esc(station.code)}…</div>`;
+    try {
+      const shardKey = station.code.slice(0, 2).toUpperCase();
+      if (!stationShards.has(shardKey)) {
+        stationShards.set(
+          shardKey,
+          loadStaticJson(`stations/${shardKey}.json`).catch((error) => {
+            stationShards.delete(shardKey);
+            throw error;
+          })
+        );
+      }
+      const shard = await stationShards.get(shardKey);
+      const names = new Map(state.trains.map((train) => [train.number, train.name]));
+      const rows = (shard[station.code] || [])
+        .map(([number, arrival, departure, from, to]) => ({
+          number,
+          name: names.get(number) || "",
+          arrival,
+          departure,
+          from,
+          to,
+          sort: clockMinutes(arrival) ?? clockMinutes(departure) ?? 99999
+        }))
+        .sort((x, y) => x.sort - y.sort || Number(x.number) - Number(y.number));
+
+      const place = [station.district, station.state].filter(Boolean).join(", ");
+      const body = rows
+        .map(
+          (row) => `<tr>
+            <td><strong>${esc(row.number)}</strong> ${esc(row.name)}</td>
+            <td>${esc(row.from)} → ${esc(row.to)}</td>
+            <td><strong>${esc(clockText(row.arrival))}</strong></td>
+            <td><strong>${esc(clockText(row.departure))}</strong></td>
+          </tr>`
+        )
         .join("");
 
       result.innerHTML = `<div class="boarding-card">
         <div class="boarding-head">
           <div>
             <div class="boarding-title">
-              <span class="train-no-pill">${esc(data.station_code || code)}</span>
-              <span>${esc(data.station_name || "")}</span>
+              <span class="train-no-pill">${esc(station.code)}</span>
+              <span>${esc(station.name)}</span>
             </div>
             <div class="meta-badges">
-              <span class="meta-pill">${trains.length} train${trains.length === 1 ? "" : "s"}</span>
-              ${from && to ? `<span class="meta-pill">${esc(from)} – ${esc(to)}</span>` : ""}
+              ${place ? `<span class="meta-pill">${esc(place)}</span>` : ""}
+              <span class="meta-pill">${rows.length} train${rows.length === 1 ? "" : "s"}</span>
+              <span class="meta-pill">Scheduled timetable, not live</span>
             </div>
           </div>
         </div>
         <div class="boarding-body">
-          ${trains.length
-            ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Train</th><th>Route</th><th>PF</th><th>Arrives</th><th>Departs</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`
-            : `<div class="metric"><small>Trains</small><strong>No trains in this time window.</strong></div>`}
+          ${rows.length
+            ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Train</th><th>Route</th><th>Arrives</th><th>Departs</th></tr></thead><tbody>${body}</tbody></table></div>`
+            : `<div class="metric"><small>Trains</small><strong>No trains found for this station.</strong></div>`}
         </div>
       </div>`;
     } catch (error) {
@@ -1067,9 +1193,32 @@
     }
   }
 
+  async function checkStation(event) {
+    event.preventDefault();
+    const result = $("station-result");
+    const text = $("station-code").value.trim();
+    if (!text) {
+      result.innerHTML = `<div class="result-card error">Enter a station name or code, for example Tanuku or TNKU.</div>`;
+      return;
+    }
+    try {
+      await loadStationIndex();
+    } catch (error) {
+      result.innerHTML = `<div class="result-card error">${esc(error.message)}</div>`;
+      return;
+    }
+    const station = resolveStation(text);
+    if (!station) {
+      result.innerHTML = `<div class="result-card error">No station found for “${esc(text)}”. Try the station name or code.</div>`;
+      return;
+    }
+    $("station-menu").classList.remove("open");
+    await showStation(station);
+  }
+
   function resetStation() {
     $("station-code").value = "";
-    $("station-hours").value = "4";
+    $("station-menu").classList.remove("open");
     $("station-result").innerHTML = "";
   }
 
@@ -1199,6 +1348,7 @@
 
   initTrainAutocomplete("fare");
   initTrainAutocomplete("refund");
+  initStationAutocomplete();
   loadCatalog();
   setTab(location.hash.slice(1) || "fare", false);
   initPnrSlots();
