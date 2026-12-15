@@ -5,7 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="rail-api-base" content="">
   <meta name="rail-data-base" content="data/">
-  <meta name="rail-live-api" content="">
   <title>RailTools · Fare, Refund &amp; PNR</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -21,7 +20,7 @@
       <button class="tab active" data-tab="fare" type="button">Fare</button>
       <button class="tab" data-tab="refund" type="button">Refund</button>
       <button class="tab" data-tab="pnr" type="button">PNR status</button>
-      <button class="tab" data-tab="station" type="button">Station board</button>
+      <button class="tab" data-tab="station" type="button">Station</button>
     </nav>
   </header>
 
@@ -155,22 +154,24 @@
       </div>
     </section>
 
-    <!-- STATION BOARD -->
+    <!-- STATION -->
     <section class="tool" id="station-tool">
       <div class="pnr-wrap">
         <form id="station-form" class="panel" autocomplete="off">
-          <h1>What is coming to the station?</h1>
-          <div class="row">
-            <div class="field"><label class="lbl" for="station-code">Station code</label><input id="station-code" type="text" maxlength="10" placeholder="TNKU" autocapitalize="characters" spellcheck="false" required></div>
-            <div class="field"><span class="lbl">Time window</span>
-              <select id="station-hours"><option value="2">2 hours</option><option value="4" selected>4 hours</option><option value="6">6 hours</option><option value="8">8 hours</option></select></div>
+          <h1>Which trains stop here?</h1>
+          <div class="field">
+            <label class="lbl" for="station-code">Station name or code</label>
+            <div class="combo-wrap">
+              <input id="station-code" type="text" placeholder="Tanuku or TNKU" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="station-menu" required>
+              <div id="station-menu" class="combo-menu" role="listbox"></div>
+            </div>
           </div>
           <div class="pnr-btns">
-            <button class="primary" type="submit">Show board</button>
+            <button class="primary" type="submit">Show trains</button>
             <button id="station-reset" class="secondary-button" type="button">Reset</button>
           </div>
         </form>
-        <div id="station-result" class="result" data-empty="Enter a station code to see the trains arriving and leaving."></div>
+        <div id="station-result" class="result" data-empty="Search a station to see every train that stops there."></div>
       </div>
     </section>
   </main>
