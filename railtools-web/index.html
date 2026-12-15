@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="rail-api-base" content="">
   <meta name="rail-data-base" content="data/">
+  <meta name="rail-live-api" content="">
   <title>RailTools · Fare, Refund &amp; PNR</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -165,6 +166,16 @@
               <input id="station-code" type="text" placeholder="Tanuku or TNKU" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="station-menu" required>
               <div id="station-menu" class="combo-menu" role="listbox"></div>
             </div>
+          </div>
+          <div class="field">
+            <span class="lbl">Show</span>
+            <select id="station-mode">
+              <option value="2">Live · next 2 hours</option>
+              <option value="4" selected>Live · next 4 hours</option>
+              <option value="6">Live · next 6 hours</option>
+              <option value="8">Live · next 8 hours</option>
+              <option value="timetable">Full timetable (offline)</option>
+            </select>
           </div>
           <div class="pnr-btns">
             <button class="primary" type="submit">Show trains</button>
