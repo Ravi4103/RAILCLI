@@ -447,7 +447,15 @@
     const mixSum = parts.reduce((s, p) => s + p[1], 0) || 1;
     const seasonChip = data.peak_season === true ? `<span class="chip hot">Peak season</span>` : data.peak_season === false ? `<span class="chip cool">Lean season</span>` : "";
 
-    container.innerHTML = `<article class="ticket fare-ticket">
+    const fareTiles = `<div class="bento-tiles">
+      <div class="bento-tile"><span class="bento-tile-label">Base Fare</span><span class="bento-tile-value">${inr(baseTotal)}</span></div>
+      <div class="bento-tile"><span class="bento-tile-label">Charges</span><span class="bento-tile-value">${inr(tatkalTotal + sfTotal + reservationTotal)}</span><span class="bento-tile-sub">Tatkal · Superfast · Reservation</span></div>
+      <div class="bento-tile"><span class="bento-tile-label">GST</span><span class="bento-tile-value">${inr(gstTotal + rounding)}</span></div>
+      <div class="bento-tile"><span class="bento-tile-label">Online Fees</span><span class="bento-tile-value">${inr(convenience + gateway)}</span></div>
+      <div class="bento-tile hero"><span class="bento-tile-label">Grand Total</span><span class="bento-tile-value">${inr(grandTotal)}</span><span class="bento-tile-sub">${inr(grandPer)} per ${children > 0 ? "passenger" : "adult"}</span></div>
+    </div>`;
+
+    container.innerHTML = `${fareTiles}<article class="ticket fare-ticket">
       <header class="tk-head">
         <div class="tk-train"><b>${esc(data.train_number || train)}</b><span>${esc(data.train_name || "")}</span></div>
         <div class="tk-route">
@@ -534,7 +542,15 @@
     const bCf = Number(breakdown.convenience_fee || 0), bCfGst = Number(breakdown.convenience_fee_gst || 0);
     const bPg = Number(breakdown.payment_gateway_charge || 0), bPgGst = Number(breakdown.payment_gateway_gst || 0);
     const rTo = data.to_station || $("refund-to").value;
-    container.innerHTML = `<article class="ticket refund-ticket">
+
+    const refundTiles = `<div class="bento-tiles">
+      <div class="bento-tile"><span class="bento-tile-label">Total Paid</span><span class="bento-tile-value">${inr(totalPaid)}</span></div>
+      <div class="bento-tile"><span class="bento-tile-label">Deducted</span><span class="bento-tile-value">−${inr(totalDeducted)}</span><span class="bento-tile-sub">Cancellation + non-refundable fees</span></div>
+      <div class="bento-tile"><span class="bento-tile-label">Refunded</span><span class="bento-tile-value">${refundPercent.toFixed(0)}%</span></div>
+      <div class="bento-tile hero"><span class="bento-tile-label">Net Refund</span><span class="bento-tile-value">${inr(netTotal)}</span><span class="bento-tile-sub">${inr(netPer)} per passenger</span></div>
+    </div>`;
+
+    container.innerHTML = `${refundTiles}<article class="ticket refund-ticket">
       <header class="tk-head">
         <div class="tk-train"><b>${esc(data.train_number || train)}</b><span>${esc(data.train_name || "")}</span></div>
         <div class="tk-route">
@@ -1169,12 +1185,16 @@
     const place = [station.district, station.state].filter(Boolean).join(", ");
     const body = rows
       .map(
-        (row) => `<tr>
-          <td><strong>${esc(row.number)}</strong> ${esc(row.name)}</td>
-          <td>${esc(row.from)} → ${esc(row.to)}</td>
-          <td><strong>${esc(clockText(row.arrival))}</strong></td>
-          <td><strong>${esc(clockText(row.departure))}</strong></td>
-        </tr>`
+        (row) => `<div class="st-row st-other">
+          <div class="st-main"><span class="train-no-pill">${esc(row.number)}</span><div><strong>${esc(row.name)}</strong><br><small>${esc(row.from)} → ${esc(row.to)}</small></div></div>
+          <div class="st-route">${esc(row.from)} → ${esc(row.to)}</div>
+          <div class="st-pf">—</div>
+          <div class="st-times">
+            <span><small>Arr</small> <strong>${esc(clockText(row.arrival))}</strong></span>
+            <span><small>Dep</small> <strong>${esc(clockText(row.departure))}</strong></span>
+          </div>
+          <div class="st-status"><span class="status-badge badge-info">Scheduled</span></div>
+        </div>`
       )
       .join("");
 
@@ -1192,10 +1212,8 @@
           </div>
         </div>
       </div>
-      <div class="boarding-body">
-        ${rows.length
-          ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Train</th><th>Route</th><th>Arrives</th><th>Departs</th></tr></thead><tbody>${body}</tbody></table></div>`
-          : `<div class="metric"><small>Trains</small><strong>No trains found for this station.</strong></div>`}
+      <div class="st-rows">
+        ${rows.length ? body : `<div class="metric"><small>Trains</small><strong>No trains found for this station.</strong></div>`}
       </div>
     </div>`;
   }
@@ -1349,15 +1367,22 @@
       .map((train) => {
         const status = liveStatus(train);
         const runs = train.frequency === "Daily" ? "Daily" : (train.run_days || []).join(" ") || "—";
-        return `<tr>
-          <td><strong>${esc(train.train_number)}</strong> ${esc(train.train_name)}<br><small>${esc(String(train.category || "").replace(/_/g, " "))}</small></td>
-          <td>${esc(train.origin || "?")} → ${esc(train.destination || "?")}</td>
-          <td><strong>${esc(train.platform || "-")}</strong></td>
-          <td>${liveTime(train.scheduled_arrival, train.actual_arrival)}</td>
-          <td>${liveTime(train.scheduled_departure, train.actual_departure)}</td>
-          <td>${esc(runs)}</td>
-          <td><span class="status-badge ${status.cls}">${esc(status.text)}</span>${status.sub ? `<br><small>${esc(status.sub)}</small>` : ""}</td>
-        </tr>`;
+        const categoryText = String(train.category || "").replace(/_/g, " ");
+        const haystack = `${categoryText} ${train.train_name || ""}`;
+        const isExpress = /RAJDHANI|SHATABDI|VANDE|GARIB|HUMSAFAR|DURONTO|TEJAS|SUPERFAST|EXPRESS/i.test(haystack);
+        const isLocal = /MEMU|LOCAL|PASSENGER|SUBURBAN|EMU/i.test(haystack);
+        const barClass = isExpress && !isLocal ? "st-express" : isLocal ? "st-local" : "st-other";
+        const delayed = Number(train.delay_min || 0) > 0;
+        return `<div class="st-row ${barClass}${delayed ? " is-delayed" : ""}" data-delayed="${delayed ? "1" : "0"}" data-express="${isExpress ? "1" : "0"}">
+          <div class="st-main"><span class="train-no-pill">${esc(train.train_number)}</span><div><strong>${esc(train.train_name)}</strong><br><small>${esc(categoryText)} · ${esc(runs)}</small></div></div>
+          <div class="st-route">${esc(train.origin || "?")} → ${esc(train.destination || "?")}</div>
+          <div class="st-pf">${esc(train.platform || "-")}</div>
+          <div class="st-times">
+            <span><small>Arr</small> ${liveTime(train.scheduled_arrival, train.actual_arrival)}</span>
+            <span><small>Dep</small> ${liveTime(train.scheduled_departure, train.actual_departure)}</span>
+          </div>
+          <div class="st-status"><span class="status-badge ${status.cls}">${esc(status.text)}</span>${status.sub ? `<small>${esc(status.sub)}</small>` : ""}</div>
+        </div>`;
       })
       .join("");
 
@@ -1377,12 +1402,30 @@
           </div>
         </div>
       </div>
-      <div class="boarding-body">
-        ${trains.length
-          ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Train</th><th>Route</th><th>PF</th><th>Arrives</th><th>Departs</th><th>Runs</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>`
-          : `<div class="metric"><small>Trains</small><strong>No trains in this time window.</strong></div>`}
+      <div class="st-filters" role="group" aria-label="Filter trains">
+        <button type="button" class="chip-btn is-active" data-st-filter="all">All</button>
+        <button type="button" class="chip-btn" data-st-filter="delayed">Delayed</button>
+        <button type="button" class="chip-btn" data-st-filter="express">Express</button>
+      </div>
+      <div class="st-rows">
+        ${trains.length ? body : `<div class="metric"><small>Trains</small><strong>No trains in this time window.</strong></div>`}
       </div>
     </div>`;
+  }
+
+  function bindStationFilters(scope) {
+    scope.querySelectorAll("[data-st-filter]").forEach((chip) => {
+      chip.addEventListener("click", () => {
+        scope.querySelectorAll("[data-st-filter]").forEach((other) => other.classList.toggle("is-active", other === chip));
+        const filter = chip.dataset.stFilter;
+        scope.querySelectorAll(".st-row").forEach((row) => {
+          const show = filter === "all" ||
+            (filter === "delayed" && row.dataset.delayed === "1") ||
+            (filter === "express" && row.dataset.express === "1");
+          row.style.display = show ? "" : "none";
+        });
+      });
+    });
   }
 
   async function showStation(station) {
@@ -1396,6 +1439,7 @@
     if (mode !== "timetable") {
       try {
         result.innerHTML = liveBoardHtml(station, await fetchLive(station.code, mode));
+        bindStationFilters(result);
         return;
       } catch (error) {
         prefix = notice(`${error.message} Showing the offline timetable instead.`);
@@ -1553,13 +1597,20 @@
         if (train) jumpToFare(train);
       });
     });
+    const markActiveChip = (button) => {
+      const card = button.closest(".boarding-card");
+      card?.querySelectorAll(".chip-btn.is-active").forEach((other) => other.classList.remove("is-active"));
+      button.classList.add("is-active");
+    };
     result.querySelectorAll("[data-check-cls]").forEach((button) => {
       button.addEventListener("click", () => {
+        markActiveChip(button);
         fetchInlineAvailability(button.dataset.train, search.from, search.to, search.date, button.dataset.checkCls, search.quota);
       });
     });
     result.querySelectorAll("[data-row-all]").forEach((button) => {
       button.addEventListener("click", () => {
+        markActiveChip(button);
         fetchInlineAvailability(button.dataset.rowAll, search.from, search.to, search.date, "ALL", search.quota);
       });
     });
@@ -1717,86 +1768,214 @@
     return `<span class="status-badge badge-info">${esc(status || "Live")}</span>`;
   }
 
-  function liveTimeCell(scheduled, observed, expected) {
-    const main = observed || expected || scheduled || "—";
-    const parts = [`<strong>${esc(main)}</strong>`];
-    if (expected && !observed) parts.push(`<br><small>exp</small>`);
-    if (scheduled && scheduled !== main) parts.push(`<br><small>Sch ${esc(scheduled)}</small>`);
-    return parts.join("");
+  function format12h(text) {
+    const match = String(text || "").match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) return "—";
+    let hours = Number(match[1]) % 12;
+    if (hours === 0) hours = 12;
+    return `${hours}:${match[2]}${Number(match[1]) >= 12 ? "PM" : "AM"}`;
   }
 
-  function livePositionSummary(data) {
-    const location = data.current_location;
-    const stations = data.stations || [];
-    const totalDistance = Number(stations.length ? stations[stations.length - 1].distance_km : NaN);
-    let text = "";
-    let progress = null;
+  function formatKm(value) {
+    const num = Number(value);
+    return Number.isFinite(num) ? String(Math.round(num * 10) / 10) : "";
+  }
 
+  function formatDurationMins(minutes) {
+    const total = Math.round(Number(minutes));
+    if (!Number.isFinite(total) || total < 0) return "";
+    const h = Math.floor(total / 60);
+    const m = total % 60;
+    return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+  }
+
+  function liveStatsStrip(data) {
+    const stations = data.stations || [];
+    const tiles = [];
+
+    if (Array.isArray(data.run_days) && data.run_days.length) {
+      const active = new Set(data.run_days.map((day) => String(day).toLowerCase().slice(0, 3)));
+      const pills = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+        .map((day) => `<span class="rr-run-day${active.has(day.toLowerCase()) ? " is-active" : ""}">${day}</span>`)
+        .join("");
+      tiles.push(`<div class="rr-stat"><span class="rr-stat-label">Runs On</span><span class="rr-rundays">${pills}</span></div>`);
+    }
+
+    const distance = data.total_distance_km ?? (stations.length ? stations[stations.length - 1].distance_km : null);
+    if (formatKm(distance)) {
+      tiles.push(`<div class="rr-stat"><span class="rr-stat-label">Distance</span><span class="rr-stat-value">${esc(formatKm(distance))} km</span></div>`);
+    }
+    if (formatDurationMins(data.duration_minutes)) {
+      tiles.push(`<div class="rr-stat"><span class="rr-stat-label">Duration</span><span class="rr-stat-value">${esc(formatDurationMins(data.duration_minutes))}</span></div>`);
+    }
+    const halts = data.total_halts ?? stations.filter((station) => station.is_halt !== false).length;
+    if (halts) {
+      tiles.push(`<div class="rr-stat"><span class="rr-stat-label">Halts</span><span class="rr-stat-value">${esc(halts)}</span></div>`);
+    }
+    if (data.avg_speed_kmh) {
+      tiles.push(`<div class="rr-stat"><span class="rr-stat-label">Avg Speed</span><span class="rr-stat-value">${esc(data.avg_speed_kmh)} km/h</span></div>`);
+    }
+
+    return tiles.length ? `<div class="rr-stats">${tiles.join("")}</div>` : "";
+  }
+
+  function liveTimeline(data) {
+    const stations = data.stations || [];
+    const location = data.current_location;
+    let html = "";
+    let lastDay = null;
+
+    stations.forEach((station) => {
+      const day = station.arrival_day ?? station.departure_day ?? station.day ?? "";
+      if (day !== "" && String(day) !== String(lastDay)) {
+        html += `<div class="rr-day-sep">DAY ${esc(day)}</div>`;
+      }
+      if (day !== "") lastDay = day;
+
+      const isCurrent = Boolean(location && station.station_code && station.station_code === location.station_code);
+      const isNext = Boolean(data.next_halt && station.sequence !== null && station.sequence !== undefined &&
+        Number(station.sequence) === Number(data.next_halt.sequence));
+      const isPassed = station.status === "departed";
+      const rowClass = isCurrent ? "rr-row is-current" : isNext ? "rr-row is-next" : isPassed ? "rr-row is-passed" : "rr-row";
+
+      const arrivalMain = station.actual_arrival || station.expected_arrival || station.scheduled_arrival || "";
+      const departureMain = station.actual_departure || station.expected_departure || station.scheduled_departure || "";
+      const arrivalExpected = !station.actual_arrival && station.expected_arrival;
+      const departureExpected = !station.actual_departure && station.expected_departure;
+
+      const subline = [
+        station.station_code,
+        station.distance_km !== "" && station.distance_km !== null && station.distance_km !== undefined ? `${formatKm(station.distance_km)} km` : "",
+        station.platform ? `PF ${station.platform}` : ""
+      ].filter(Boolean).join(" • ");
+
+      const delay = station.delay_departure ?? station.delay_arrival;
+      const statusLabel = isCurrent ? "At station"
+        : isNext ? "Next stop"
+        : station.status === "departed" ? "Passed"
+        : station.status === "upcoming" ? "Upcoming"
+        : (station.status || "");
+
+      html += `<div class="${rowClass}">
+        <div class="rr-times">
+          <span class="${arrivalExpected ? "is-exp" : ""}">${esc(format12h(arrivalMain))}</span>
+          <span class="${departureExpected ? "is-exp" : ""}">${esc(format12h(departureMain))}</span>
+        </div>
+        <div class="rr-station">
+          <div class="rr-station-name">
+            <button type="button" class="train-no-pill" data-live-station="${esc(station.station_code)}" title="Open station board">${esc(station.station_code || "—")}</button>
+            <strong>${esc(station.station_name || "")}</strong>
+          </div>
+          ${subline ? `<div class="rr-station-sub">${esc(subline)}</div>` : ""}
+        </div>
+        <div class="rr-row-right">
+          ${liveDelayBadge(delay)}
+          ${statusLabel ? `<small>${esc(statusLabel)}</small>` : ""}
+        </div>
+      </div>`;
+    });
+
+    return html || `<div class="rr-empty">No stations returned.</div>`;
+  }
+
+  function liveCorridor(data) {
+    const stations = (data.stations || []).filter((station) => Number.isFinite(Number(station.distance_km)));
+    if (stations.length < 2) return "";
+    const total = Number(stations[stations.length - 1].distance_km);
+    if (!total) return "";
+
+    const location = data.current_location;
+    const width = 600;
+    const x0 = 28;
+    const x1 = width - 28;
+    const y = 56;
+    const xForKm = (km) => x0 + (Number(km) / total) * (x1 - x0);
+
+    const completed = String(data.train_status || "").toLowerCase() === "completed";
+    const currentKm = location && location.distance_from_origin_km !== null && location.distance_from_origin_km !== undefined
+      ? Number(location.distance_from_origin_km)
+      : completed ? total : null;
+    const fraction = window.RailToolsLiveTrain.distanceFraction(stations, currentKm);
+    const currentX = fraction !== null ? x0 + fraction * (x1 - x0) : null;
+
+    const isPassed = (station) => station.status === "departed" ||
+      Boolean(location && station.sequence !== null && station.sequence !== undefined && location.sequence !== null &&
+        Number(station.sequence) < Number(location.sequence));
+    const ticks = stations.map((station) => {
+      const cx = xForKm(station.distance_km).toFixed(1);
+      const isCurrentStop = Boolean(location && station.station_code === location.station_code);
+      return `<circle cx="${cx}" cy="${y}" r="${isCurrentStop ? 6 : 4}" class="${isPassed(station) ? "rr-tick rr-tick-passed" : "rr-tick"}"/>`;
+    }).join("");
+
+    const first = stations[0];
+    const last = stations[stations.length - 1];
+    const nextStation = data.next_halt
+      ? stations.find((station) =>
+          (data.next_halt.sequence !== null && station.sequence !== null && Number(station.sequence) === Number(data.next_halt.sequence)) ||
+          station.station_code === data.next_halt.station_code)
+      : null;
+    const nextX = nextStation ? Math.max(x0, Math.min(x1, xForKm(nextStation.distance_km))) : null;
+
+    const updated = data.last_updated_at ? format12h(clockText(data.last_updated_at)) : "";
+    const headerPill = data.is_live
+      ? `<span class="rr-live-pill">● LIVE</span>`
+      : updated && updated !== "—" ? `<span class="rr-live-pill is-dim">Updated ${esc(updated)}</span>` : "";
+
+    let positionText = "";
     if (location && location.station_code) {
-      const atHalt = location.is_halt || location.status === "at-station" &&
-        stations.some((station) => station.station_code === location.station_code);
+      const atHalt = location.is_halt || stations.some((station) => station.station_code === location.station_code && station.status === "at-station");
       if (atHalt) {
-        text = `At ${location.station_name || location.station_code} (${location.station_code})`;
+        positionText = `At ${location.station_name || location.station_code} (${location.station_code})`;
       } else if (data.previous_halt && data.next_halt) {
-        text = `Between ${data.previous_halt.station_name || data.previous_halt.station_code} (${data.previous_halt.station_code})` +
-          ` → ${data.next_halt.station_name || data.next_halt.station_code} (${data.next_halt.station_code})` +
+        positionText = `Between ${data.previous_halt.station_name || data.previous_halt.station_code} → ${data.next_halt.station_name || data.next_halt.station_code}` +
           ` · near ${location.station_name || location.station_code} (${location.station_code})`;
       } else {
-        text = `Near ${location.station_name || location.station_code} (${location.station_code})`;
+        positionText = `Near ${location.station_name || location.station_code} (${location.station_code})`;
       }
       const extras = [];
       if (location.segment_progress !== null && location.segment_progress !== undefined) {
         extras.push(`${Math.round(Number(location.segment_progress) * 100)}% of segment`);
       }
       if (location.speed_kmh) extras.push(`${location.speed_kmh} km/h`);
-      if (extras.length) text += ` · ${extras.join(" · ")}`;
-      if (Number.isFinite(totalDistance) && totalDistance > 0 && location.distance_from_origin_km !== null) {
-        progress = Math.max(0, Math.min(100, (Number(location.distance_from_origin_km) / totalDistance) * 100));
-      }
-    } else if (data.train_status === "completed") {
-      text = "Journey completed.";
-      progress = 100;
-    } else if (data.train_status) {
-      text = `Status: ${data.train_status}`;
+      if (extras.length) positionText += ` · ${extras.join(" · ")}`;
+    } else if (completed) {
+      positionText = "Journey completed.";
     }
 
-    if (!text) return "";
-    return `<div class="metric" style="margin-bottom:14px">
-      <small>Current position</small><strong>${esc(text)}</strong>
-      ${progress !== null ? `<div class="live-progress"><span style="width:${progress.toFixed(1)}%"></span></div>` : ""}
+    const nextArrival = nextStation ? (nextStation.expected_arrival || nextStation.scheduled_arrival || "") : "";
+    const nextLine = nextStation
+      ? `${esc(nextStation.station_name || nextStation.station_code)} (${esc(nextStation.station_code)})` +
+        `${nextStation.platform ? ` · PF ${esc(nextStation.platform)}` : ""}` +
+        `${nextArrival ? ` · ${esc(format12h(nextArrival))}` : ""}` +
+        `${currentKm !== null && Number.isFinite(currentKm) && Number(nextStation.distance_km) > currentKm
+          ? ` · ${esc(formatKm(Number(nextStation.distance_km) - currentKm))} km ahead` : ""}`
+      : completed ? "Journey completed" : "—";
+
+    const remaining = currentKm !== null && Number.isFinite(currentKm) ? Math.max(0, total - currentKm) : total;
+    const eta = last.expected_arrival || last.scheduled_arrival || "";
+    const destinationLabel = data.destination_name || last.station_name || last.station_code;
+    const toReachLine = `${esc(destinationLabel)} (${esc(last.station_code)}) · ${esc(formatKm(remaining))} km to go` +
+      `${eta ? ` · ETA ${esc(format12h(eta))}` : ""}`;
+
+    return `<div class="boarding-card rr-map-card">
+      <div class="rr-map-head"><span>Train Position</span>${headerPill}</div>
+      <div class="rr-map-body">
+        ${positionText ? `<div class="rr-map-position">${esc(positionText)}</div>` : ""}
+        <svg class="rr-corridor" viewBox="0 0 ${width} 110" role="img" aria-label="Route progress from ${esc(first.station_code)} to ${esc(last.station_code)}">
+          <line x1="${x0}" y1="${y}" x2="${x1}" y2="${y}" class="rr-track"/>
+          ${currentX !== null ? `<line x1="${x0}" y1="${y}" x2="${currentX.toFixed(1)}" y2="${y}" class="rr-track-done"/>` : ""}
+          ${ticks}
+          ${nextX !== null ? `<text x="${nextX.toFixed(1)}" y="${y - 18}" text-anchor="middle" class="rr-map-label">${esc(nextStation.station_code)}</text>` : ""}
+          ${currentX !== null ? `<circle cx="${currentX.toFixed(1)}" cy="${y}" r="7" class="rr-dot"><animate attributeName="r" values="7;13;7" dur="2s" repeatCount="indefinite"/><animate attributeName="fill-opacity" values="0.95;0.35;0.95" dur="2s" repeatCount="indefinite"/></circle>` : ""}
+          <text x="${x0}" y="${y + 30}" class="rr-map-label">${esc(first.station_code)}</text>
+          <text x="${x1}" y="${y + 30}" text-anchor="end" class="rr-map-label">${esc(last.station_code)}</text>
+        </svg>
+        <div class="rr-map-foot">
+          <div><span>Next Stop</span><strong>${nextLine}</strong></div>
+          <div><span>To Reach</span><strong>${toReachLine}</strong></div>
+        </div>
+      </div>
     </div>`;
-  }
-
-  function liveStationsTable(data) {
-    const stations = data.stations || [];
-    const location = data.current_location;
-    const rows = stations.map((station) => {
-      const isCurrent = location && station.station_code === location.station_code;
-      const isNext = data.next_halt && station.sequence !== null && station.sequence !== undefined &&
-        Number(station.sequence) === Number(data.next_halt.sequence);
-      const rowClass = isCurrent ? ` class="live-row-current"` : isNext ? ` class="live-row-next"` : "";
-      const meta = [
-        station.day ? `Day ${esc(station.day)}` : "",
-        station.distance_km !== "" && station.distance_km !== null && station.distance_km !== undefined ? `${esc(station.distance_km)} km` : "",
-        station.platform ? `PF ${esc(station.platform)}` : ""
-      ].filter(Boolean).join(" · ");
-      const delay = station.delay_departure ?? station.delay_arrival;
-      const statusLabel = station.status === "departed" ? "Passed"
-        : station.status === "at-station" ? "At station"
-        : station.status === "upcoming" ? "Upcoming"
-        : (station.status || "");
-      return `<tr${rowClass}>
-        <td><button type="button" class="train-no-pill" data-live-station="${esc(station.station_code)}" title="Open station board">${esc(station.station_code || "—")}</button> <strong>${esc(station.station_name || "")}</strong>${meta ? `<br><small>${meta}</small>` : ""}</td>
-        <td>${liveTimeCell(station.scheduled_arrival, station.actual_arrival, station.expected_arrival)}</td>
-        <td>${liveTimeCell(station.scheduled_departure, station.actual_departure, station.expected_departure)}</td>
-        <td>${liveDelayBadge(delay)}${statusLabel ? `<br><small>${esc(statusLabel)}</small>` : ""}</td>
-      </tr>`;
-    }).join("");
-
-    return `<div class="table-scroll"><table class="data-table">
-      <thead><tr><th>Station</th><th>Arrives</th><th>Departs</th><th>Delay</th></tr></thead>
-      <tbody>${rows || `<tr><td colspan="4">No stations returned.</td></tr>`}</tbody>
-    </table></div>`;
   }
 
   function renderLiveResult(data, noticeHtml = "") {
@@ -1811,7 +1990,7 @@
         }).join("<br>")}</div>`
       : "";
 
-    result.innerHTML = `${noticeHtml}${exceptionHtml}<div class="boarding-card">
+    result.innerHTML = `${noticeHtml}${exceptionHtml}<div class="rr-live"><div class="boarding-card">
       <div class="boarding-head">
         <div>
           <div class="boarding-title">
@@ -1828,9 +2007,17 @@
           </div>
         </div>
       </div>
-      <div class="boarding-body">
-        ${livePositionSummary(data)}
-        ${liveStationsTable(data)}
+      </div>
+      ${liveStatsStrip(data)}
+      <div class="rr-live-grid">
+        <div class="boarding-card rr-timeline-card">
+          <div class="boarding-head rr-card-head">
+            <span>Live Route</span>
+            <span class="meta-pill">${data.total_halts ?? (data.stations || []).length} halts</span>
+          </div>
+          <div class="rr-timeline">${liveTimeline(data)}</div>
+        </div>
+        ${liveCorridor(data)}
       </div>
     </div>`;
 
@@ -1856,6 +2043,8 @@
       station_code: stop.station_code || "",
       station_name: stop.station_name || "",
       day: stop.day || "",
+      arrival_day: stop.day ? Number(stop.day) || stop.day : null,
+      departure_day: stop.day ? Number(stop.day) || stop.day : null,
       distance_km: stop.distance_km ?? "",
       platform: "",
       scheduled_arrival: clockText(stop.arrival),
@@ -1974,28 +2163,52 @@
             .join("")}</tbody></table></div>`
         : `<div class="metric"><small>Statuses</small><strong>${esc((data.statuses || []).join(", ") || "N/A")}</strong></div>`;
 
-      result.innerHTML = `<div class="boarding-card">
-        <div class="boarding-head">
-          <div>
-            <div class="boarding-title">
-              <span class="train-no-pill">PNR ${esc(data.pnr)}</span>
-              <span>${esc(data.train_number || "-")} ${esc(data.train_name || "")}</span>
-              ${chartBadge}
-            </div>
-            <div class="meta-badges">
-              <span class="meta-pill">${esc(data.source_station || "?")} → ${esc(data.destination_station || "?")}</span>
-              ${data.journey_date ? `<span class="meta-pill">Date: ${esc(data.journey_date)}</span>` : ""}
-              ${data.travel_class ? `<span class="meta-pill">Class: ${esc(data.travel_class)}</span>` : ""}
-              ${data.quota ? `<span class="meta-pill">Quota: ${esc(data.quota)}</span>` : ""}
-            </div>
+      const srcCode = stationCodeFromPnr(data.source_station) || "—";
+      const dstCode = stationCodeFromPnr(data.destination_station) || "—";
+      const srcName = String(data.source_station || "").split(" - ").slice(1).join(" - ") || srcCode;
+      const dstName = String(data.destination_station || "").split(" - ").slice(1).join(" - ") || dstCode;
+      const berthText = (passenger) => passenger.coach || passenger.berth || passenger.current_status || "—";
+      const berthTileBody = passengers.length === 1
+        ? `<div class="pnr-coach-big">${esc(berthText(passengers[0]))}</div>
+           <span class="pnr-berth-sub">Booking ${esc(passengers[0].booking_status || "-")} → Current ${esc(passengers[0].current_status || "-")}</span>`
+        : passengers.map((passenger) => `<div class="pnr-berth-row">
+             <span>Pax ${esc(passenger.number)}</span>
+             <strong>${esc(berthText(passenger))}</strong>
+             <span class="status-badge ${pnrStatusBadge(passenger.current_status || passenger.kind)}">${esc(passenger.current_status || "-")}</span>
+           </div>`).join("");
+
+      result.innerHTML = `<div class="pnr-bento">
+        <div class="boarding-card pnr-tile-journey">
+          <div class="pnr-journey-top">
+            <span class="train-no-pill">${esc(data.train_number || "-")}</span>
+            <strong>${esc(data.train_name || "")}</strong>
+            ${chartBadge}
+          </div>
+          <div class="pnr-route-hero">
+            <div><span class="pnr-route-code">${esc(srcCode)}</span><span class="pnr-route-name">${esc(srcName)}</span></div>
+            <div class="pnr-route-line" aria-hidden="true"></div>
+            <div class="pnr-route-end"><span class="pnr-route-code">${esc(dstCode)}</span><span class="pnr-route-name">${esc(dstName)}</span></div>
+          </div>
+          <div class="pnr-journey-meta">
+            <span>PNR <strong>${esc(data.pnr)}</strong></span>
+            ${data.journey_date ? `<span>${esc(data.journey_date)}</span>` : ""}
+            ${data.travel_class ? `<span>Class <strong>${esc(data.travel_class)}</strong></span>` : ""}
+            ${data.quota ? `<span>Quota <strong>${esc(data.quota)}</strong></span>` : ""}
           </div>
         </div>
-        <div class="boarding-body">
+        <div class="pnr-tile-berth">
+          <span class="pnr-berth-label">Coach · Berth</span>
+          ${berthTileBody}
+        </div>
+        <div class="boarding-card pnr-tile-pax">
+          <span class="bento-tile-label">Passenger Details</span>
           ${passengerRows}
-          <div class="pnr-actions">
-            <button type="button" class="pnr-action" id="pnr-jump-fare">Exact Fare</button>
-            <button type="button" class="pnr-action" id="pnr-jump-refund">Refund Estimate</button>
-          </div>
+        </div>
+        <div class="boarding-card pnr-tile-tools">
+          <span class="bento-tile-label">Quick Tools</span>
+          <button type="button" class="pnr-action" id="pnr-jump-fare">Exact Fare</button>
+          <button type="button" class="pnr-action" id="pnr-jump-refund">Refund Estimate</button>
+          <button type="button" class="secondary-button" id="pnr-copy">Copy Summary</button>
         </div>
       </div>`;
 
@@ -2031,6 +2244,24 @@
         $("refund-pax").value = String(Math.max(1, passengers.length));
         if ($("refund-from").value && $("refund-to").value && $("refund-class").value) {
           $("refund-form").requestSubmit();
+        }
+      });
+
+      $("pnr-copy")?.addEventListener("click", async () => {
+        const text = `PNR ${data.pnr} | ${data.train_number || "-"} ${data.train_name || ""} | ${data.source_station || "?"} → ${data.destination_station || "?"} | ${data.journey_date || ""} | ${passengers.map((passenger) => `Pax ${passenger.number}: ${passenger.current_status || "-"}${passenger.coach ? ` ${passenger.coach}` : ""}${passenger.berth ? "/" + passenger.berth : ""}`).join("; ")}`;
+        try {
+          await navigator.clipboard.writeText(text);
+          toast("PNR summary copied");
+        } catch {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand("copy"); toast("PNR summary copied"); }
+          catch { toast("Could not copy summary"); }
+          document.body.removeChild(ta);
         }
       });
     } catch (error) {

@@ -41,6 +41,8 @@
       station_code: String(stop.stationCode || "").trim().toUpperCase(),
       station_name: String(stop.stationName || "").trim(),
       day: stop.arrivalDay ?? stop.departureDay ?? "",
+      arrival_day: stop.arrivalDay ?? null,
+      departure_day: stop.departureDay ?? null,
       distance_km: stop.distance ?? "",
       platform: stop.platform !== undefined && stop.platform !== null && String(stop.platform).trim() !== ""
         ? String(stop.platform).trim()
@@ -123,8 +125,24 @@
       previous_halt: shapeHalt(data.previousHalt),
       next_halt: shapeHalt(data.nextHalt),
       exceptions: Array.isArray(data.exceptions) ? data.exceptions : [],
-      stations: (Array.isArray(data.route) ? data.route : []).map(shapeStation)
+      stations: (Array.isArray(data.route) ? data.route : []).map(shapeStation),
+      // Train-level stats (RailRadar stats strip); null when the payload omits them.
+      run_days: Array.isArray(train.runDays) ? train.runDays.map((day) => String(day)) : [],
+      total_distance_km: train.distance ?? null,
+      duration_minutes: train.duration ?? null,
+      avg_speed_kmh: train.avgSpeed ?? null,
+      max_speed_kmh: train.maxSpeed ?? null,
+      total_halts: train.totalHalts ?? null
     };
+  }
+
+  // Fraction (0..1) of the route covered at currentKm, clamped. Null if unknown.
+  function distanceFraction(stations, currentKm) {
+    if (currentKm === null || currentKm === undefined || currentKm === "") return null;
+    const total = Number((stations || []).length ? stations[stations.length - 1].distance_km : NaN);
+    const current = Number(currentKm);
+    if (!Number.isFinite(total) || total <= 0 || !Number.isFinite(current)) return null;
+    return Math.max(0, Math.min(1, current / total));
   }
 
   function liveError(message, code) {
@@ -205,5 +223,5 @@
     return { getLiveStatus };
   }
 
-  return { createLiveTrainClient, normalizeLivePayload, istDateString, LIVE_BASE };
+  return { createLiveTrainClient, normalizeLivePayload, istDateString, distanceFraction, LIVE_BASE };
 });

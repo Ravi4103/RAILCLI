@@ -4,7 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { createFareEngine, pyRound, findTrainsBetween } = require("../railtools-web/static-api.js");
 const { createAvailabilityClient, shortformStatus, normalizeTrainItem } = require("../railtools-web/availability-api.js");
-const { createLiveTrainClient, normalizeLivePayload, istDateString } = require("../railtools-web/live-train-api.js");
+const { createLiveTrainClient, normalizeLivePayload, istDateString, distanceFraction } = require("../railtools-web/live-train-api.js");
 
 const root = path.resolve(__dirname, "..");
 const readJson = (relativePath) => JSON.parse(fs.readFileSync(path.join(root, relativePath), "utf8"));
@@ -267,6 +267,11 @@ function fakeLivePayload() {
         number: "12951",
         name: "Mumbai Central - New Delhi Tejas Rajdhani Express",
         type: "Rajdhani Express",
+        runDays: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"],
+        distance: 1386.5,
+        duration: 932,
+        avgSpeed: 89.3,
+        totalHalts: 8,
         source: { code: "MMCT", name: "Mumbai Central" },
         destination: { code: "NDLS", name: "New Delhi" }
       },
@@ -322,6 +327,17 @@ test("normalizeLivePayload maps RailRadar route, position and predicted times", 
   assert.equal(brc.actual_arrival, "");
   assert.equal(brc.expected_arrival, "21:20");
   assert.equal(brc.status, "upcoming");
+
+  assert.deepEqual(live.run_days, ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]);
+  assert.equal(live.total_distance_km, 1386.5);
+  assert.equal(live.duration_minutes, 932);
+  assert.equal(live.avg_speed_kmh, 89.3);
+  assert.equal(live.total_halts, 8);
+  assert.equal(bvi.arrival_day, 1);
+  assert.equal(bvi.departure_day, 1);
+  assert.equal(distanceFraction(live.stations, 393.4), 1);
+  assert.equal(distanceFraction(live.stations, null), null);
+  assert.equal(distanceFraction([], 10), null);
 });
 
 test("istDateString uses the Asia/Kolkata calendar date", () => {
@@ -378,4 +394,20 @@ test("live client falls back to the proxy when the direct call fails", async () 
   assert.equal(calls, 2);
   assert.match(seenUrls[1], /^https:\/\/proxy\.example\/api\/train-live\?number=12951/);
   assert.equal(live.train_number, "12951");
+});
+
+test("bento restyle hooks are present in the web assets", () => {
+  const read = (relative) => fs.readFileSync(path.join(root, relative), "utf8");
+  const app = read("railtools-web/app.js");
+  const css = read("railtools-web/styles.css");
+  const html = read("railtools-web/index.html");
+
+  assert.match(html, /JetBrains\+Mono/);
+  assert.match(css, /\.pnr-bento/);
+  assert.match(css, /\.bento-tiles/);
+  assert.match(css, /\.st-row/);
+  assert.match(app, /pnr-bento/);
+  assert.match(app, /bento-tiles/);
+  assert.match(app, /data-st-filter/);
+  assert.match(app, /bindStationFilters/);
 });
