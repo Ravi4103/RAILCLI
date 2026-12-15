@@ -3,6 +3,7 @@
 
   const configured = (document.querySelector('meta[name="rail-api-base"]')?.content || "").trim().replace(/\/+$/, "");
   const API = configured || (location.protocol === "file:" ? "http://127.0.0.1:8765" : "");
+  const LIVE_API = (document.querySelector('meta[name="rail-live-api"]')?.content || "").trim().replace(/\/+$/, "");
   const STATIC = window.RailToolsStatic.createStaticApi({
     baseURL: new URL(document.querySelector('meta[name="rail-data-base"]')?.content || "data/", document.baseURI)
   });
@@ -373,7 +374,7 @@
   }
 
   function setTab(tab, updateHash = true) {
-    const valid = ["fare", "refund", "pnr"].includes(tab) ? tab : "fare";
+    const valid = ["fare", "refund", "pnr", "station"].includes(tab) ? tab : "fare";
     document.querySelectorAll(".tab").forEach((button) => {
       button.classList.toggle("active", button.dataset.tab === valid);
     });
@@ -975,6 +976,103 @@
     return ctParse(node, pnr);
   }
 
+  /* ---- Live station board (data comes from the live-api function on Vercel) ---- */
+  async function fetchStation(code, hours) {
+    if (!LIVE_API) {
+      throw new Error("Station board is not set up yet. Put your Vercel URL in the rail-live-api setting in index.html.");
+    }
+    const url = new URL(`${LIVE_API}/api/station`);
+    url.searchParams.set("code", code);
+    url.searchParams.set("hours", hours);
+    let response;
+    try {
+      response = await fetch(url, { headers: { Accept: "application/json" } });
+    } catch {
+      throw new Error("Could not reach the station service. Try again later.");
+    }
+    let data = null;
+    try { data = await response.json(); } catch { /* not JSON */ }
+    if (!data) throw new Error(`Station service returned HTTP ${response.status} with no data.`);
+    if (!response.ok || data.error) throw new Error(data.error || `Request failed (${response.status})`);
+    return data;
+  }
+
+  function stationStatus(train) {
+    switch (train.status) {
+      case "late": return { cls: "badge-rac", text: `Late ${train.delay_min} min` };
+      case "cancelled": return { cls: "badge-wl", text: "Cancelled" };
+      case "on_time": return { cls: "badge-cnf", text: "On time" };
+      case "departed": return { cls: "badge-info", text: "Starts here" };
+      case "arrived": return { cls: "badge-info", text: "Ends here" };
+      default: return { cls: "badge-info", text: "-" };
+    }
+  }
+
+  function stationTime(scheduled, expected) {
+    if (!scheduled || ["-", "SRC", "DSTN"].includes(scheduled)) return "—";
+    const late = expected && !["SRC", "DSTN"].includes(expected) && expected !== scheduled;
+    return `<strong>${esc(scheduled)}</strong>${late ? `<br><small>exp ${esc(expected)}</small>` : ""}`;
+  }
+
+  async function checkStation(event) {
+    event.preventDefault();
+    const code = $("station-code").value.trim().toUpperCase();
+    const result = $("station-result");
+    if (!/^[A-Z0-9]{1,10}$/.test(code)) {
+      result.innerHTML = `<div class="result-card error">Enter a station code, for example TNKU.</div>`;
+      return;
+    }
+    result.innerHTML = `<div class="result-card loading">Fetching live station board…</div>`;
+    try {
+      const data = await fetchStation(code, $("station-hours").value);
+      const trains = data.trains || [];
+      const from = String(data.window?.from || "").match(/T(\d\d:\d\d)/)?.[1];
+      const to = String(data.window?.to || "").match(/T(\d\d:\d\d)/)?.[1];
+
+      const rows = trains
+        .map((train) => {
+          const status = stationStatus(train);
+          return `<tr>
+            <td><strong>${esc(train.train_number)}</strong> ${esc(train.train_name)}<br><small>${esc(String(train.category || "").replace(/_/g, " "))}</small></td>
+            <td>${esc(train.origin || "?")} → ${esc(train.destination || "?")}</td>
+            <td><strong>${esc(train.platform || "-")}</strong></td>
+            <td>${stationTime(train.scheduled_arrival, train.actual_arrival)}</td>
+            <td>${stationTime(train.scheduled_departure, train.actual_departure)}</td>
+            <td><span class="status-badge ${status.cls}">${esc(status.text)}</span></td>
+          </tr>`;
+        })
+        .join("");
+
+      result.innerHTML = `<div class="boarding-card">
+        <div class="boarding-head">
+          <div>
+            <div class="boarding-title">
+              <span class="train-no-pill">${esc(data.station_code || code)}</span>
+              <span>${esc(data.station_name || "")}</span>
+            </div>
+            <div class="meta-badges">
+              <span class="meta-pill">${trains.length} train${trains.length === 1 ? "" : "s"}</span>
+              ${from && to ? `<span class="meta-pill">${esc(from)} – ${esc(to)}</span>` : ""}
+            </div>
+          </div>
+        </div>
+        <div class="boarding-body">
+          ${trains.length
+            ? `<div class="table-scroll"><table class="data-table"><thead><tr><th>Train</th><th>Route</th><th>PF</th><th>Arrives</th><th>Departs</th><th>Status</th></tr></thead><tbody>${rows}</tbody></table></div>`
+            : `<div class="metric"><small>Trains</small><strong>No trains in this time window.</strong></div>`}
+        </div>
+      </div>`;
+    } catch (error) {
+      result.innerHTML = `<div class="result-card error">${esc(error.message)}</div>`;
+    }
+  }
+
+  function resetStation() {
+    $("station-code").value = "";
+    $("station-hours").value = "4";
+    $("station-result").innerHTML = "";
+  }
+
   async function checkPnr(event) {
     event.preventDefault();
     const pnr = getPnrValue();
@@ -1096,6 +1194,8 @@
   $("pnr-form").addEventListener("submit", checkPnr);
   $("fare-reset").addEventListener("click", () => resetTool("fare"));
   $("refund-reset").addEventListener("click", () => resetTool("refund"));
+  $("station-form").addEventListener("submit", checkStation);
+  $("station-reset").addEventListener("click", resetStation);
 
   initTrainAutocomplete("fare");
   initTrainAutocomplete("refund");
