@@ -6,7 +6,7 @@
   <meta name="rail-api-base" content="">
   <meta name="rail-data-base" content="data/">
   <meta name="rail-live-api" content="">
-  <title>RailTools · Fare, Refund, PNR, Station &amp; Trains</title>
+  <title>RailTools · Fare, Refund, PNR, Station, Trains &amp; Live Status</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -22,6 +22,7 @@
       <button class="tab" data-tab="refund" type="button">Refund</button>
       <button class="tab" data-tab="pnr" type="button">PNR status</button>
       <button class="tab" data-tab="station" type="button">Station</button>
+      <button class="tab" data-tab="live" type="button">Live Train</button>
       <button class="tab" data-tab="trains" type="button">Trains + Seats</button>
     </nav>
   </header>
@@ -187,6 +188,37 @@
       </div>
     </section>
 
+    <!-- LIVE TRAIN STATUS -->
+    <section class="tool" id="live-tool">
+      <div class="pnr-wrap">
+        <form id="live-form" class="panel" autocomplete="off">
+          <h1>Where is the train right now?</h1>
+          <div class="field">
+            <label class="lbl" for="live-train">Train number or name</label>
+            <div class="combo-wrap">
+              <input id="live-train" type="text" placeholder="12951 or Mumbai Rajdhani" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="live-train-menu" required>
+              <div id="live-train-menu" class="combo-menu" role="listbox"></div>
+            </div>
+          </div>
+          <div class="field"><span class="lbl">Journey start day</span>
+            <select id="live-start-day">
+              <option value="0">Today (current run)</option>
+              <option value="1">Yesterday</option>
+              <option value="2">Day before yesterday</option>
+            </select>
+          </div>
+          <label class="lbl" style="display:flex;align-items:center;gap:8px">
+            <input id="live-auto-refresh" type="checkbox"> Auto-refresh every 60 seconds
+          </label>
+          <div class="pnr-btns">
+            <button class="primary" type="submit">Track live train</button>
+            <button id="live-reset" class="secondary-button" type="button">Reset</button>
+          </div>
+        </form>
+        <div id="live-result" class="result" data-empty="Enter a train number to see its live position, halt delays and expected times."></div>
+      </div>
+    </section>
+
     <!-- TRAINS + SEAT AVAILABILITY -->
     <section class="tool" id="trains-tool">
       <div class="pnr-wrap">
@@ -240,6 +272,7 @@
   <script src="select.js"></script>
   <script src="static-api.js"></script>
   <script src="availability-api.js"></script>
+  <script src="live-train-api.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

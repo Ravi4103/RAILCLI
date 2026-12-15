@@ -8,6 +8,7 @@
     baseURL: new URL(document.querySelector('meta[name="rail-data-base"]')?.content || "data/", document.baseURI)
   });
   const AVAIL = window.RailToolsAvailability.createAvailabilityClient();
+  const LIVE = window.RailToolsLiveTrain.createLiveTrainClient({ proxyBase: LIVE_API });
   const state = {
     trains: [],
     catalogLoaded: false,
@@ -173,7 +174,7 @@
     return [...exact, ...prefix, ...contains].slice(0, limit);
   }
 
-  function initTrainAutocomplete(kind) {
+  function initTrainAutocomplete(kind, onPick) {
     const input = $(`${kind}-train`);
     const menu = $(`${kind}-train-menu`);
     if (!input || !menu) return;
@@ -190,7 +191,8 @@
     function selectTrain(train) {
       input.value = train.name ? `${train.number} - ${train.name}` : train.number;
       close();
-      loadTrainRoute(kind, { force: true });
+      if (onPick) onPick(train);
+      else loadTrainRoute(kind, { force: true });
     }
 
     function highlight(index) {
@@ -378,7 +380,7 @@
   }
 
   function setTab(tab, updateHash = true) {
-    const valid = ["fare", "refund", "pnr", "station", "trains"].includes(tab) ? tab : "fare";
+    const valid = ["fare", "refund", "pnr", "station", "live", "trains"].includes(tab) ? tab : "fare";
     document.querySelectorAll(".tab").forEach((button) => {
       button.classList.toggle("active", button.dataset.tab === valid);
     });
@@ -1669,6 +1671,271 @@
     AVAIL.clearCache();
   }
 
+  /* ---- Live train status (RailRadar JSON, halts only) ---- */
+  let liveTimer = null;
+  let lastLiveSearch = null;
+
+  function stopLiveAutoRefresh() {
+    if (liveTimer) {
+      clearInterval(liveTimer);
+      liveTimer = null;
+    }
+  }
+
+  function liveDelayText(minutes) {
+    if (minutes === null || minutes === undefined || minutes === "") return null;
+    const value = Number(minutes);
+    if (!Number.isFinite(value)) return null;
+    if (value > 0) return `Late ${value}m`;
+    if (value < 0) return `Early ${Math.abs(value)}m`;
+    return "On time";
+  }
+
+  function liveDelayBadge(minutes) {
+    const text = liveDelayText(minutes);
+    if (!text) return `<span class="status-badge badge-info">—</span>`;
+    const cls = text.startsWith("Late") ? "badge-wl" : "badge-cnf";
+    return `<span class="status-badge ${cls}">${esc(text)}</span>`;
+  }
+
+  function liveStatusBadge(status, exceptions) {
+    const raw = String(status || "").toLowerCase();
+    const exceptionText = (exceptions || []).map((item) => JSON.stringify(item).toLowerCase()).join(" ");
+    if (raw === "cancelled" || exceptionText.includes("cancel")) {
+      return `<span class="status-badge badge-wl">Cancelled</span>`;
+    }
+    if (raw === "running") return `<span class="status-badge badge-cnf">Running</span>`;
+    if (raw === "completed" || raw === "reached_destination") {
+      return `<span class="status-badge badge-cnf">Completed</span>`;
+    }
+    if (raw.includes("terminat") || raw.includes("divert")) {
+      return `<span class="status-badge badge-rac">${esc(status)}</span>`;
+    }
+    if (raw === "yet_to_start" || raw === "not-started" || raw === "not_started" || raw === "scheduled") {
+      return `<span class="status-badge badge-info">Yet to Start</span>`;
+    }
+    return `<span class="status-badge badge-info">${esc(status || "Live")}</span>`;
+  }
+
+  function liveTimeCell(scheduled, observed, expected) {
+    const main = observed || expected || scheduled || "—";
+    const parts = [`<strong>${esc(main)}</strong>`];
+    if (expected && !observed) parts.push(`<br><small>exp</small>`);
+    if (scheduled && scheduled !== main) parts.push(`<br><small>Sch ${esc(scheduled)}</small>`);
+    return parts.join("");
+  }
+
+  function livePositionSummary(data) {
+    const location = data.current_location;
+    const stations = data.stations || [];
+    const totalDistance = Number(stations.length ? stations[stations.length - 1].distance_km : NaN);
+    let text = "";
+    let progress = null;
+
+    if (location && location.station_code) {
+      const atHalt = location.is_halt || location.status === "at-station" &&
+        stations.some((station) => station.station_code === location.station_code);
+      if (atHalt) {
+        text = `At ${location.station_name || location.station_code} (${location.station_code})`;
+      } else if (data.previous_halt && data.next_halt) {
+        text = `Between ${data.previous_halt.station_name || data.previous_halt.station_code} (${data.previous_halt.station_code})` +
+          ` → ${data.next_halt.station_name || data.next_halt.station_code} (${data.next_halt.station_code})` +
+          ` · near ${location.station_name || location.station_code} (${location.station_code})`;
+      } else {
+        text = `Near ${location.station_name || location.station_code} (${location.station_code})`;
+      }
+      const extras = [];
+      if (location.segment_progress !== null && location.segment_progress !== undefined) {
+        extras.push(`${Math.round(Number(location.segment_progress) * 100)}% of segment`);
+      }
+      if (location.speed_kmh) extras.push(`${location.speed_kmh} km/h`);
+      if (extras.length) text += ` · ${extras.join(" · ")}`;
+      if (Number.isFinite(totalDistance) && totalDistance > 0 && location.distance_from_origin_km !== null) {
+        progress = Math.max(0, Math.min(100, (Number(location.distance_from_origin_km) / totalDistance) * 100));
+      }
+    } else if (data.train_status === "completed") {
+      text = "Journey completed.";
+      progress = 100;
+    } else if (data.train_status) {
+      text = `Status: ${data.train_status}`;
+    }
+
+    if (!text) return "";
+    return `<div class="metric" style="margin-bottom:14px">
+      <small>Current position</small><strong>${esc(text)}</strong>
+      ${progress !== null ? `<div class="live-progress"><span style="width:${progress.toFixed(1)}%"></span></div>` : ""}
+    </div>`;
+  }
+
+  function liveStationsTable(data) {
+    const stations = data.stations || [];
+    const location = data.current_location;
+    const rows = stations.map((station) => {
+      const isCurrent = location && station.station_code === location.station_code;
+      const isNext = data.next_halt && station.sequence !== null && station.sequence !== undefined &&
+        Number(station.sequence) === Number(data.next_halt.sequence);
+      const rowClass = isCurrent ? ` class="live-row-current"` : isNext ? ` class="live-row-next"` : "";
+      const meta = [
+        station.day ? `Day ${esc(station.day)}` : "",
+        station.distance_km !== "" && station.distance_km !== null && station.distance_km !== undefined ? `${esc(station.distance_km)} km` : "",
+        station.platform ? `PF ${esc(station.platform)}` : ""
+      ].filter(Boolean).join(" · ");
+      const delay = station.delay_departure ?? station.delay_arrival;
+      const statusLabel = station.status === "departed" ? "Passed"
+        : station.status === "at-station" ? "At station"
+        : station.status === "upcoming" ? "Upcoming"
+        : (station.status || "");
+      return `<tr${rowClass}>
+        <td><button type="button" class="train-no-pill" data-live-station="${esc(station.station_code)}" title="Open station board">${esc(station.station_code || "—")}</button> <strong>${esc(station.station_name || "")}</strong>${meta ? `<br><small>${meta}</small>` : ""}</td>
+        <td>${liveTimeCell(station.scheduled_arrival, station.actual_arrival, station.expected_arrival)}</td>
+        <td>${liveTimeCell(station.scheduled_departure, station.actual_departure, station.expected_departure)}</td>
+        <td>${liveDelayBadge(delay)}${statusLabel ? `<br><small>${esc(statusLabel)}</small>` : ""}</td>
+      </tr>`;
+    }).join("");
+
+    return `<div class="table-scroll"><table class="data-table">
+      <thead><tr><th>Station</th><th>Arrives</th><th>Departs</th><th>Delay</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="4">No stations returned.</td></tr>`}</tbody>
+    </table></div>`;
+  }
+
+  function renderLiveResult(data, noticeHtml = "") {
+    const result = $("live-result");
+    const updated = data.last_updated_at ? clockText(data.last_updated_at) : "";
+    const exceptions = data.exceptions || [];
+    const exceptionHtml = exceptions.length
+      ? `<div class="result-card error" style="margin-bottom:12px">${exceptions.map((item) => {
+          const text = item.message || item.description || item.type || item.status ||
+            [item.stationCode, item.stationName].filter(Boolean).join(" ") || JSON.stringify(item);
+          return esc(String(text));
+        }).join("<br>")}</div>`
+      : "";
+
+    result.innerHTML = `${noticeHtml}${exceptionHtml}<div class="boarding-card">
+      <div class="boarding-head">
+        <div>
+          <div class="boarding-title">
+            <span class="train-no-pill">${esc(data.train_number || "")}</span>
+            <span>${esc(data.train_name || data.train_type || "")}</span>
+            ${liveStatusBadge(data.train_status, exceptions)}
+          </div>
+          <div class="meta-badges">
+            ${data.route ? `<span class="meta-pill">${esc(data.route)}</span>` : ""}
+            ${data.date ? `<span class="meta-pill">Start: ${esc(data.date)}</span>` : ""}
+            ${liveDelayText(data.delay_minutes) ? `<span class="meta-pill">${esc(liveDelayText(data.delay_minutes))}</span>` : ""}
+            ${updated && updated !== "—" ? `<span class="meta-pill">Updated ${esc(updated)}</span>` : ""}
+            ${data.is_live ? `<span class="meta-pill">Live</span>` : ""}
+          </div>
+        </div>
+      </div>
+      <div class="boarding-body">
+        ${livePositionSummary(data)}
+        ${liveStationsTable(data)}
+      </div>
+    </div>`;
+
+    result.querySelectorAll("[data-live-station]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const code = button.dataset.liveStation;
+        try {
+          await loadStationIndex();
+        } catch {
+          return;
+        }
+        const station = resolveStation(code);
+        if (!station) return;
+        $("station-code").value = `${station.code} - ${station.name}`;
+        setTab("station");
+        showStation(station);
+      });
+    });
+  }
+
+  function renderStaticLiveFallback(trainData, noticeHtml) {
+    const stations = (trainData.route || []).map((stop) => ({
+      station_code: stop.station_code || "",
+      station_name: stop.station_name || "",
+      day: stop.day || "",
+      distance_km: stop.distance_km ?? "",
+      platform: "",
+      scheduled_arrival: clockText(stop.arrival),
+      scheduled_departure: clockText(stop.departure),
+      actual_arrival: "",
+      actual_departure: "",
+      expected_arrival: "",
+      expected_departure: "",
+      delay_arrival: null,
+      delay_departure: null,
+      status: "",
+      is_halt: true,
+      sequence: null
+    }));
+    const origin = stations[0]?.station_code || "";
+    const destination = stations[stations.length - 1]?.station_code || "";
+    renderLiveResult({
+      train_number: trainData.train_number || extractTrainNumber($("live-train").value),
+      train_name: trainData.train_name || "",
+      train_type: trainData.category || "",
+      route: origin && destination ? `${origin} → ${destination}` : "",
+      train_status: "scheduled",
+      stations
+    }, noticeHtml);
+  }
+
+  async function runLiveFetch(trainNumber, startDay, { isRefresh = false } = {}) {
+    const result = $("live-result");
+    try {
+      const data = await LIVE.getLiveStatus(trainNumber, { startDay });
+      lastLiveSearch = { trainNumber, startDay };
+      renderLiveResult(data);
+      return true;
+    } catch (error) {
+      if (isRefresh) {
+        stopLiveAutoRefresh();
+        $("live-auto-refresh").checked = false;
+        toast(`Live refresh failed: ${error.message}`);
+        return false;
+      }
+      const notice = `<div class="result-card error" style="margin-bottom:12px">${esc(error.message)} Showing the scheduled timetable instead.</div>`;
+      result.innerHTML = `<div class="result-card loading">Loading scheduled timetable…</div>`;
+      try {
+        const trainData = await STATIC.loadTrain(trainNumber);
+        if (!trainData) throw new Error(`Train ${trainNumber} not found in the static timetable data.`);
+        renderStaticLiveFallback(trainData, notice);
+      } catch (fallbackError) {
+        result.innerHTML = `<div class="result-card error">${esc(error.message)}<br>${esc(fallbackError.message)}</div>`;
+      }
+      return false;
+    }
+  }
+
+  async function trackLive(event) {
+    event.preventDefault();
+    stopLiveAutoRefresh();
+    const trainNumber = extractTrainNumber($("live-train").value);
+    const result = $("live-result");
+    if (!/^\d{5}$/.test(trainNumber)) {
+      result.innerHTML = `<div class="result-card error">Enter a 5-digit train number.</div>`;
+      return;
+    }
+    result.innerHTML = `<div class="result-card loading">Tracking ${esc(trainNumber)}…</div>`;
+    const ok = await runLiveFetch(trainNumber, Number($("live-start-day").value || 0));
+    if (ok && $("live-auto-refresh").checked) {
+      liveTimer = setInterval(() => {
+        if (lastLiveSearch) runLiveFetch(lastLiveSearch.trainNumber, lastLiveSearch.startDay, { isRefresh: true });
+      }, 60000);
+    }
+  }
+
+  function resetLive() {
+    stopLiveAutoRefresh();
+    $("live-auto-refresh").checked = false;
+    $("live-train").value = "";
+    $("live-start-day").selectedIndex = 0;
+    $("live-result").innerHTML = "";
+    lastLiveSearch = null;
+  }
+
   async function checkPnr(event) {
     event.preventDefault();
     const pnr = getPnrValue();
@@ -1793,6 +2060,17 @@
   $("station-form").addEventListener("submit", checkStation);
   $("station-reset").addEventListener("click", resetStation);
   $("station-mode").addEventListener("change", () => { if (currentStation) showStation(currentStation); });
+  $("live-form").addEventListener("submit", trackLive);
+  $("live-reset").addEventListener("click", resetLive);
+  $("live-auto-refresh").addEventListener("change", (event) => {
+    if (!event.target.checked) {
+      stopLiveAutoRefresh();
+    } else if (lastLiveSearch && !liveTimer) {
+      liveTimer = setInterval(() => {
+        if (lastLiveSearch) runLiveFetch(lastLiveSearch.trainNumber, lastLiveSearch.startDay, { isRefresh: true });
+      }, 60000);
+    }
+  });
   $("trains-form").addEventListener("submit", searchTrainsBetween);
   $("trains-reset").addEventListener("click", resetTrains);
   $("trains-swap").addEventListener("click", () => {
@@ -1804,6 +2082,7 @@
 
   initTrainAutocomplete("fare");
   initTrainAutocomplete("refund");
+  initTrainAutocomplete("live", () => {});
   initStationAutocomplete();
   loadCatalog();
   setTab(location.hash.slice(1) || "fare", false);

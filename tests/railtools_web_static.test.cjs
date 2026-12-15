@@ -4,6 +4,7 @@ const path = require("node:path");
 const test = require("node:test");
 const { createFareEngine, pyRound, findTrainsBetween } = require("../railtools-web/static-api.js");
 const { createAvailabilityClient, shortformStatus, normalizeTrainItem } = require("../railtools-web/availability-api.js");
+const { createLiveTrainClient, normalizeLivePayload, istDateString } = require("../railtools-web/live-train-api.js");
 
 const root = path.resolve(__dirname, "..");
 const readJson = (relativePath) => JSON.parse(fs.readFileSync(path.join(root, relativePath), "utf8"));
@@ -241,4 +242,140 @@ test("availability client isolates a failed date and marks absent trains", async
   const absent = await emptyClient.getAvailability("12951", "MMCT", "NDLS", "2026-12-16", "2A", "GN");
   assert.equal(absent.dates[0].status, "—");
   assert.equal(absent.dates[0].raw_status, "TRAIN NOT RUNNING");
+});
+
+function fakeLivePayload() {
+  return {
+    success: true,
+    data: {
+      trainNumber: "12951",
+      status: "running",
+      isLive: true,
+      trackingMode: "real-time",
+      startDate: "2026-12-15",
+      delayMinutes: 19,
+      lastUpdatedAt: "2026-12-15T20:30:53+05:30",
+      currentLocation: {
+        stationCode: "PAO", stationName: "Panoli", sequence: 68, status: "at-station",
+        isHalt: false, distanceFromOriginKm: 304.72, segmentProgress: 0.36,
+        speedKmh: 89.4, delayMinutes: 19
+      },
+      previousHalt: { stationCode: "ST", stationName: "Surat", sequence: 59, distance: 263.5 },
+      nextHalt: { stationCode: "BRC", stationName: "Vadodara Jn", sequence: 83, distance: 393.4 },
+      exceptions: [],
+      train: {
+        number: "12951",
+        name: "Mumbai Central - New Delhi Tejas Rajdhani Express",
+        type: "Rajdhani Express",
+        source: { code: "MMCT", name: "Mumbai Central" },
+        destination: { code: "NDLS", name: "New Delhi" }
+      },
+      route: [
+        {
+          stationCode: "MMCT", stationName: "Mumbai Central", isHalt: true, status: "departed",
+          scheduledDeparture: "2026-12-15T17:00:00+05:30", departureDay: 1, platform: "1", distance: 0
+        },
+        {
+          stationCode: "BVI", stationName: "Borivali", isHalt: true, status: "departed",
+          scheduledArrival: "2026-12-15T17:20:00+05:30", scheduledDeparture: "2026-12-15T17:22:00+05:30",
+          actualArrival: "2026-12-15T17:36:47+05:30", actualDeparture: "2026-12-15T17:40:55+05:30",
+          delayArrival: 17, delayDeparture: 19, provenance: "observed",
+          arrivalDay: 1, departureDay: 1, platform: "6", distance: 29.8
+        },
+        {
+          stationCode: "ST", stationName: "Surat", isHalt: true, status: "departed",
+          scheduledArrival: "2026-12-15T19:43:00+05:30", scheduledDeparture: "2026-12-15T19:48:00+05:30",
+          actualArrival: "2026-12-15T19:56:01+05:30", actualDeparture: "2026-12-15T20:04:29+05:30",
+          delayArrival: 13, delayDeparture: 16, provenance: "observed",
+          arrivalDay: 1, departureDay: 1, platform: "1", distance: 263.5
+        },
+        {
+          stationCode: "BRC", stationName: "Vadodara Jn", isHalt: true, status: "upcoming",
+          scheduledArrival: "2026-12-15T21:06:00+05:30", scheduledDeparture: "2026-12-15T21:16:00+05:30",
+          actualArrival: "2026-12-15T21:20:00+05:30", delayArrival: 10, provenance: "predicted",
+          arrivalDay: 1, departureDay: 1, platform: "2", distance: 393.4
+        }
+      ]
+    }
+  };
+}
+
+test("normalizeLivePayload maps RailRadar route, position and predicted times", () => {
+  const live = normalizeLivePayload(fakeLivePayload(), "12951");
+  assert.equal(live.train_number, "12951");
+  assert.equal(live.train_status, "running");
+  assert.equal(live.delay_minutes, 19);
+  assert.equal(live.route, "MMCT → NDLS");
+  assert.equal(live.current_station_code, "PAO");
+  assert.equal(live.current_location.segment_progress, 0.36);
+  assert.equal(live.previous_halt.station_code, "ST");
+  assert.equal(live.next_halt.station_code, "BRC");
+  assert.equal(live.stations.length, 4);
+
+  const bvi = live.stations[1];
+  assert.equal(bvi.scheduled_arrival, "17:20");
+  assert.equal(bvi.actual_arrival, "17:36");
+  assert.equal(bvi.delay_departure, 19);
+  assert.equal(bvi.platform, "6");
+
+  const brc = live.stations[3];
+  assert.equal(brc.actual_arrival, "");
+  assert.equal(brc.expected_arrival, "21:20");
+  assert.equal(brc.status, "upcoming");
+});
+
+test("istDateString uses the Asia/Kolkata calendar date", () => {
+  const eveningUtc = new Date("2026-12-15T19:00:00Z"); // 00:30 IST on 16 Dec
+  assert.equal(istDateString(0, eveningUtc), "2026-12-16");
+  assert.equal(istDateString(1, eveningUtc), "2026-12-17");
+});
+
+test("live client builds haltsOnly/date URLs and maps errors", async () => {
+  const seenUrls = [];
+  const okClient = createLiveTrainClient({
+    fetchImpl: async (url) => {
+      seenUrls.push(String(url));
+      return { ok: true, status: 200, json: async () => fakeLivePayload() };
+    },
+    now: () => new Date("2026-12-15T19:00:00Z")
+  });
+  const live = await okClient.getLiveStatus("12951", { startDay: 1 });
+  assert.equal(live.train_status, "running");
+  assert.match(seenUrls[0], /\/trains\/12951\/live\?/);
+  assert.match(seenUrls[0], /haltsOnly=true/);
+  assert.match(seenUrls[0], /date=2026-12-15/); // startDay 1 = yesterday in IST (16 Dec basis)
+
+  const notFound = createLiveTrainClient({
+    fetchImpl: async () => ({ ok: false, status: 404, json: async () => ({}) })
+  });
+  await assert.rejects(() => notFound.getLiveStatus("99999"), (err) => err.code === "TRAIN_NOT_FOUND");
+
+  const notRunning = createLiveTrainClient({
+    fetchImpl: async () => ({
+      ok: true, status: 200,
+      json: async () => ({ success: false, error: { code: "TRAIN_NOT_RUNNING", message: "Train does not run on this date." } })
+    })
+  });
+  await assert.rejects(
+    () => notRunning.getLiveStatus("12951", { date: "2026-12-20" }),
+    (err) => err.code === "TRAIN_NOT_RUNNING"
+  );
+});
+
+test("live client falls back to the proxy when the direct call fails", async () => {
+  const seenUrls = [];
+  let calls = 0;
+  const client = createLiveTrainClient({
+    proxyBase: "https://proxy.example/",
+    fetchImpl: async (url) => {
+      seenUrls.push(String(url));
+      calls += 1;
+      if (calls === 1) throw new TypeError("Failed to fetch");
+      return { ok: true, status: 200, json: async () => fakeLivePayload() };
+    }
+  });
+  const live = await client.getLiveStatus("12951");
+  assert.equal(calls, 2);
+  assert.match(seenUrls[1], /^https:\/\/proxy\.example\/api\/train-live\?number=12951/);
+  assert.equal(live.train_number, "12951");
 });

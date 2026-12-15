@@ -1,7 +1,7 @@
 # RailTools standalone web page
 
-Five tools: Fare Calculation, Refund Calculation, PNR Status, Station board,
-and Trains + Seat Availability.
+Six tools: Fare Calculation, Refund Calculation, PNR Status, Station board,
+Trains + Seat Availability, and Live Train Status.
 
 The GitHub Pages version runs fare, refund, and trains-between-stations
 search in the browser using static train and fare data generated at build
@@ -12,6 +12,8 @@ sources directly from the browser:
 - Station live board — RailRadar JSON API (falls back to the static
   scheduled timetable when live data is unavailable)
 - Seat availability — ConfirmTKT route search, 6 days per class/quota
+- Live train status — RailRadar JSON API, halting stations only
+  (falls back to the static scheduled timetable when live data is unavailable)
 
 Build and preview the same static files used by GitHub Pages:
 

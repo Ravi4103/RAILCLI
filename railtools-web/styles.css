@@ -1124,6 +1124,30 @@ button.train-no-pill {
     color: var(--ink)
 }
 
+.live-progress {
+    height: 8px;
+    background: #dde5f0;
+    border-radius: 999px;
+    overflow: hidden;
+    margin-top: 10px
+}
+
+.live-progress span {
+    display: block;
+    height: 100%;
+    background: var(--blue);
+    border-radius: 999px;
+    transition: width .4s ease
+}
+
+.live-row-current td {
+    background: #fff3d9
+}
+
+.live-row-next td {
+    background: var(--soft)
+}
+
 #toast {
     position: fixed;
     right: 18px;
