@@ -2229,10 +2229,14 @@
   }
 
   function liveDelayBadge(minutes) {
-    const text = liveDelayText(minutes);
-    if (!text) return `<span class="status-badge badge-info">—</span>`;
-    const cls = text.startsWith("Late") ? "badge-wl" : "badge-cnf";
-    return `<span class="status-badge ${cls}">${esc(text)}</span>`;
+    if (minutes === null || minutes === undefined || minutes === "") {
+      return `<span class="status-badge badge-info">—</span>`;
+    }
+    const value = Number(minutes);
+    if (!Number.isFinite(value)) return `<span class="status-badge badge-info">—</span>`;
+    if (value > 0) return `<span class="status-badge badge-wl">+${value}m delay</span>`;
+    if (value < 0) return `<span class="status-badge badge-cnf">Early ${Math.abs(value)}m</span>`;
+    return `<span class="status-badge badge-cnf">On Time</span>`;
   }
 
   function liveStatusBadge(status, exceptions) {
@@ -2267,42 +2271,109 @@
     return Number.isFinite(num) ? String(Math.round(num * 10) / 10) : "";
   }
 
-  function formatDurationMins(minutes) {
-    const total = Math.round(Number(minutes));
-    if (!Number.isFinite(total) || total < 0) return "";
-    const h = Math.floor(total / 60);
-    const m = total % 60;
-    return h ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+  function estimateTrainSpeed(data, stations) {
+    const loc = data.current_location;
+    if (loc && loc.speed_kmh != null && Number.isFinite(Number(loc.speed_kmh)) && Number(loc.speed_kmh) > 0) {
+      return { label: "Current Speed", value: `${Math.round(Number(loc.speed_kmh))} km/h` };
+    }
+    if (data.avg_speed_kmh && Number.isFinite(Number(data.avg_speed_kmh))) {
+      return { label: "Avg Speed", value: `${Math.round(Number(data.avg_speed_kmh))} km/h` };
+    }
+    const totalKm = Number(data.total_distance_km ?? stations.at(-1)?.distance_km ?? 0);
+    const durMins = Number(data.duration_minutes || 0);
+    if (totalKm > 0 && durMins > 0) {
+      return { label: "Avg Speed", value: `${Math.round(totalKm / (durMins / 60))} km/h` };
+    }
+    return { label: "Current Speed", value: "—" };
   }
 
   function liveStatsStrip(data) {
     const stations = data.stations || [];
-    const tiles = [];
+    const location = data.current_location;
+    const completed = String(data.train_status || "").toLowerCase() === "completed";
+    const totalDist = data.total_distance_km ?? (stations.length ? stations[stations.length - 1].distance_km : null);
 
-    if (Array.isArray(data.run_days) && data.run_days.length) {
-      const active = new Set(data.run_days.map((day) => String(day).toLowerCase().slice(0, 3)));
-      const pills = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-        .map((day) => `<span class="rr-run-day${active.has(day.toLowerCase()) ? " is-active" : ""}">${day}</span>`)
-        .join("");
-      tiles.push(`<div class="rr-stat"><span class="rr-stat-label">Runs On</span><span class="rr-rundays">${pills}</span></div>`);
-    }
-
-    const distance = data.total_distance_km ?? (stations.length ? stations[stations.length - 1].distance_km : null);
-    if (formatKm(distance)) {
-      tiles.push(`<div class="rr-stat"><span class="rr-stat-label">Distance</span><span class="rr-stat-value">${esc(formatKm(distance))} km</span></div>`);
-    }
-    if (formatDurationMins(data.duration_minutes)) {
-      tiles.push(`<div class="rr-stat"><span class="rr-stat-label">Duration</span><span class="rr-stat-value">${esc(formatDurationMins(data.duration_minutes))}</span></div>`);
-    }
-    const halts = data.total_halts ?? stations.filter((station) => station.is_halt !== false).length;
-    if (halts) {
-      tiles.push(`<div class="rr-stat"><span class="rr-stat-label">Halts</span><span class="rr-stat-value">${esc(halts)}</span></div>`);
-    }
-    if (data.avg_speed_kmh) {
-      tiles.push(`<div class="rr-stat"><span class="rr-stat-label">Avg Speed</span><span class="rr-stat-value">${esc(data.avg_speed_kmh)} km/h</span></div>`);
+    // 1. Live Status
+    const delayMin = Number(data.delay_minutes);
+    let statusText = liveDelayText(data.delay_minutes) || "Scheduled";
+    let statusCls = "";
+    if (String(data.train_status || "").toLowerCase() === "cancelled") {
+      statusText = "Cancelled";
+      statusCls = "is-severe";
+    } else if (completed) {
+      statusText = "Completed";
+      statusCls = "is-ontime";
+    } else if (Number.isFinite(delayMin) && delayMin > 0) {
+      statusCls = delayMin >= 30 ? "is-severe" : "is-late";
+    } else if (Number.isFinite(delayMin) && delayMin <= 0 && data.is_live) {
+      statusCls = "is-ontime";
     }
 
-    return tiles.length ? `<div class="rr-stats">${tiles.join("")}</div>` : "";
+    // 2. Current Location
+    let locText = "—";
+    if (location && location.station_code) {
+      locText = location.station_name
+        ? `${location.station_name} (${location.station_code})`
+        : location.station_code;
+    } else if (completed && stations.length) {
+      const last = stations[stations.length - 1];
+      locText = `${last.station_name || last.station_code} (${last.station_code})`;
+    } else if (stations.length) {
+      const first = stations[0];
+      locText = `${first.station_name || first.station_code} (${first.station_code})`;
+    }
+
+    // 3. Next Halt + ETA
+    let nextText = completed ? "Destination Reached" : "—";
+    if (!completed) {
+      const nextSt = data.next_halt
+        ? stations.find(
+            (s) =>
+              (data.next_halt.sequence != null && s.sequence != null && Number(s.sequence) === Number(data.next_halt.sequence)) ||
+              s.station_code === data.next_halt.station_code
+          )
+        : stations.find((s) => s.status === "upcoming") || stations[1];
+      const code = data.next_halt?.station_code || nextSt?.station_code || "";
+      const etaRaw =
+        nextSt?.expected_arrival ||
+        nextSt?.scheduled_arrival ||
+        nextSt?.expected_departure ||
+        nextSt?.scheduled_departure ||
+        data.next_halt?.expected_arrival ||
+        "";
+      const eta = clockText(etaRaw);
+      if (code) nextText = `${code}${eta !== "—" ? ` · ${eta}` : ""}`;
+    }
+
+    // 4. Distance Covered
+    const currentKm =
+      location && location.distance_from_origin_km != null
+        ? Number(location.distance_from_origin_km)
+        : completed && totalDist != null
+        ? Number(totalDist)
+        : null;
+    const distText =
+      totalDist != null && formatKm(totalDist)
+        ? `${currentKm !== null && Number.isFinite(currentKm) ? formatKm(currentKm) : "0"} / ${formatKm(totalDist)} km`
+        : "—";
+
+    // 5. Current / Avg Speed
+    const speed = estimateTrainSpeed(data, stations);
+
+    const tiles = [
+      { label: "Live Status", value: statusText, cls: statusCls },
+      { label: "Current Location", value: locText, cls: "" },
+      { label: "Next Halt + ETA", value: nextText, cls: "" },
+      { label: "Distance Covered", value: distText, cls: "" },
+      { label: speed.label, value: speed.value, cls: "" }
+    ];
+
+    return `<div class="rr-stats">${tiles
+      .map(
+        (t) =>
+          `<div class="rr-stat"><span class="rr-stat-label">${esc(t.label)}</span><span class="rr-stat-value ${t.cls}">${esc(t.value)}</span></div>`
+      )
+      .join("")}</div>`;
   }
 
   function liveTimeline(data) {
@@ -2311,10 +2382,26 @@
     let html = "";
     let lastDay = null;
 
-    stations.forEach((station) => {
+    let activeIdx = -1;
+    stations.forEach((st, idx) => {
+      if (
+        (location && st.station_code && st.station_code === location.station_code) ||
+        st.status === "departed" ||
+        st.status === "at-station"
+      ) {
+        activeIdx = idx;
+      }
+    });
+
+    stations.forEach((station, idx) => {
       const day = station.arrival_day ?? station.departure_day ?? station.day ?? "";
       if (day !== "" && String(day) !== String(lastDay)) {
-        html += `<div class="rr-day-sep">DAY ${esc(day)}</div>`;
+        const sepUpcoming = activeIdx < 0 || idx > activeIdx;
+        html += `<div class="rr-day-sep${sepUpcoming ? " is-upcoming" : ""}">
+          <div></div>
+          <div class="rr-day-sep-rail" aria-hidden="true"></div>
+          <div class="rr-day-sep-label">DAY ${esc(day)}</div>
+        </div>`;
       }
       if (day !== "") lastDay = day;
 
@@ -2325,58 +2412,58 @@
           station.sequence !== undefined &&
           Number(station.sequence) === Number(data.next_halt.sequence)
       );
-      const isPassed = station.status === "departed";
+      const isPassed = !isCurrent && (station.status === "departed" || (activeIdx >= 0 && idx < activeIdx));
       const rowClass = isCurrent ? "rr-row is-current" : isNext ? "rr-row is-next" : isPassed ? "rr-row is-passed" : "rr-row";
 
-      const arrivalMain = station.actual_arrival || station.expected_arrival || station.scheduled_arrival || "";
-      const departureMain = station.actual_departure || station.expected_departure || station.scheduled_departure || "";
-      const arrivalMoved = station.scheduled_arrival && arrivalMain && arrivalMain !== station.scheduled_arrival;
-      const arrivalExpected = !station.actual_arrival && station.expected_arrival;
-      const departureExpected = !station.actual_departure && station.expected_departure;
+      const topSolid = isPassed || isCurrent;
+      const bottomSolid = isPassed;
+
+      const schedClock = clockText(station.scheduled_arrival || station.scheduled_departure);
+      const liveClock = clockText(
+        station.actual_arrival ||
+          station.expected_arrival ||
+          station.actual_departure ||
+          station.expected_departure ||
+          station.scheduled_arrival ||
+          station.scheduled_departure
+      );
+      const delay = station.delay_departure ?? station.delay_arrival;
+      const isDelayed = Number(delay) > 0 && schedClock !== "—" && liveClock !== "—" && schedClock !== liveClock;
+      const isExpected = !station.actual_arrival && !station.actual_departure && Boolean(station.expected_arrival || station.expected_departure);
 
       const subline = [
-        station.station_code,
         station.distance_km !== "" && station.distance_km !== null && station.distance_km !== undefined
           ? `${formatKm(station.distance_km)} km`
           : "",
-        station.platform ? `PF ${station.platform}` : ""
+        station.platform ? `Platform ${station.platform}` : ""
       ]
         .filter(Boolean)
         .join(" · ");
 
-      const delay = station.delay_departure ?? station.delay_arrival;
-      const statusLabel = isCurrent
-        ? "At station"
-        : isNext
-        ? "Next stop"
-        : station.status === "departed"
-        ? "Passed"
-        : station.status === "upcoming"
-        ? "Upcoming"
-        : station.status || "";
-
       html += `<div class="${rowClass}"${isCurrent ? ' id="rr-current-row"' : ""}>
         <div class="rr-times">
-          ${arrivalMoved ? `<s>${esc(format12h(station.scheduled_arrival))}</s>` : ""}
-          <span class="${arrivalExpected ? "is-exp" : ""}">${esc(format12h(arrivalMain))}</span>
-          <span class="${departureExpected ? "is-exp" : ""}">${esc(format12h(departureMain))}</span>
+          ${isDelayed ? `<s>${esc(schedClock)}</s>` : ""}
+          <span class="${isDelayed ? "is-delayed-time" : ""}${isExpected ? " is-exp" : ""}">${esc(liveClock)}</span>
         </div>
-        <div class="rr-rail-node" aria-hidden="true"></div>
+        <div class="rr-rail-node" aria-hidden="true">
+          <span class="rr-rail-top ${topSolid ? "is-solid" : "is-dashed"}"></span>
+          <span class="rr-rail-dot"></span>
+          <span class="rr-rail-bottom ${bottomSolid ? "is-solid" : "is-dashed"}"></span>
+        </div>
         <div class="rr-station">
           <div class="rr-station-name">
-            <button type="button" class="train-no-pill" data-live-station="${esc(station.station_code)}" title="Open station board">${esc(station.station_code || "—")}</button>
-            <strong>${esc(station.station_name || "")}</strong>
+            <button type="button" class="rr-code-pill" data-live-station="${esc(station.station_code)}" title="Open station board">${esc(station.station_code || "—")}</button>
+            <span>${esc(station.station_name || "")}</span>
           </div>
           ${subline ? `<div class="rr-station-sub">${esc(subline)}</div>` : ""}
         </div>
         <div class="rr-row-right">
           ${liveDelayBadge(delay)}
-          ${statusLabel ? `<small>${esc(statusLabel)}</small>` : ""}
         </div>
       </div>`;
     });
 
-    return html || `<div class="rr-empty">No stations returned.</div>`;
+    return html || `<div class="result-card">No stations returned.</div>`;
   }
 
   function liveCorridor(data) {
@@ -2537,21 +2624,20 @@
             <div class="meta-badges">
               ${data.route ? `<span class="meta-pill">${esc(data.route)}</span>` : ""}
               ${data.date ? `<span class="meta-pill">Start: ${esc(data.date)}</span>` : ""}
-              ${liveDelayText(data.delay_minutes) ? `<span class="meta-pill">${esc(liveDelayText(data.delay_minutes))}</span>` : ""}
               ${updated && updated !== "—" ? `<span class="meta-pill">Updated ${esc(updated)}</span>` : ""}
             </div>
           </div>
-          ${data.current_location ? `<button type="button" class="chip-btn" id="rr-jump-current">Jump to Current Stop ↓</button>` : ""}
         </div>
       </div>
       ${liveStatsStrip(data)}
       <div class="rr-live-grid">
         <div class="boarding-card rr-timeline-card">
           <div class="rr-card-head">
-            <span>Station Timeline</span>
+            <span>Connected Halt Timeline</span>
             <span class="meta-pill">${haltCount} halts</span>
           </div>
           <div class="rr-timeline">${liveTimeline(data)}</div>
+          ${data.current_location ? `<button type="button" class="rr-float-jump" id="rr-jump-current" title="Jump to current station" aria-label="Jump to current station">↓</button>` : ""}
         </div>
         ${liveCorridor(data)}
       </div>
