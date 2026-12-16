@@ -113,12 +113,10 @@
   }
 
   /* ---------- EMPTY GHOST STATES ---------- */
-  const PNR_TICKET_SVG = `<svg class="pnr-ticket-svg" viewBox="0 0 132 60" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-    <path d="M9 4H90A4 4 0 0 0 98 4H123A5 5 0 0 0 128 9V25A5 5 0 0 0 128 35V51A5 5 0 0 0 123 56H98A4 4 0 0 0 90 56H9A5 5 0 0 0 4 51V35A5 5 0 0 0 4 25V9A5 5 0 0 0 9 4Z" fill="#F6EFE0" stroke="#111827" stroke-width="3" stroke-linejoin="round"/>
-    <path d="M12.5 8H90V52H12.5A6.5 6.5 0 0 0 8 47.5V37.5A8 8 0 0 0 8 22.5V12.5A6.5 6.5 0 0 0 12.5 8Z" stroke="#111827" stroke-width="0.9" opacity="0.55"/>
-    <path d="M98 8H119.5A6.5 6.5 0 0 0 124 12.5V22.5A8 8 0 0 0 124 37.5V47.5A6.5 6.5 0 0 0 119.5 52H98V8Z" stroke="#111827" stroke-width="0.9" opacity="0.55"/>
-    <line x1="94" y1="10.5" x2="94" y2="49.5" stroke="#111827" stroke-width="2.1" stroke-linecap="round" stroke-dasharray="0.1 4.2"/>
-    <text x="49" y="36.5" text-anchor="middle" font-family="Instrument Sans, Inter, system-ui, sans-serif" font-weight="800" font-size="19" letter-spacing="1.2" fill="#111111">PNR</text>
+  const PNR_TICKET_SVG = `<svg class="pnr-ticket-svg" viewBox="0 0 132 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M15 4H117A11 11 0 0 1 128 15V23A9 9 0 0 0 128 41V49A11 11 0 0 1 117 60H15A11 11 0 0 1 4 49V41A9 9 0 0 0 4 23V15A11 11 0 0 1 15 4Z" stroke="#111111" stroke-width="4.2" stroke-linejoin="round"/>
+    <line x1="96" y1="6.5" x2="96" y2="57.5" stroke="#111111" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="4.2 5.2"/>
+    <text x="52" y="39.5" text-anchor="middle" font-family="Instrument Sans, Inter, system-ui, sans-serif" font-weight="800" font-size="21" letter-spacing="1.5" fill="#111111">PNR</text>
   </svg>`;
   const STATION_BOARD_SVG = `<svg class="station-board-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <rect x="8" y="48" width="12" height="8" rx="1.5" fill="#F8F7F4" stroke="#111111" stroke-width="4" stroke-linejoin="round"/>
@@ -141,9 +139,40 @@
     <line x1="48.5" y1="32" x2="57.5" y2="32" stroke="#111111" stroke-width="3.6" stroke-linecap="round"/>
     <path d="M32 22.5L39.5 38.5L32 35.2L24.5 38.5Z" stroke="#111111" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
   </svg>`;
+  const TRAINS_SEAT_SVG = `<svg class="trains-seat-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <circle cx="21.5" cy="11.5" r="4.6" fill="#111111"/>
+    <path d="M8.5 12.6a3.1 3.1 0 0 1 6.1-.6l3.4 21.5h13.2a2.2 2.2 0 0 1 0 4.4H18.7l1.2 7.1h11.3a2 2 0 0 1 2 2v3.2h.6a1.6 1.6 0 0 1 1.6 1.6V56H14.2v-4.2a1.6 1.6 0 0 1 1.4-1.6L8.5 12.6Z" fill="#111111"/>
+    <path d="M20.2 20.5l1.6 10.6" stroke="#111111" stroke-width="5.2" stroke-linecap="round"/>
+    <path d="M20.8 21.2l3.8 8h8.6" stroke="#111111" stroke-width="4.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M22.5 42.2h13.2l.8 11.3" stroke="#111111" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M47.6 39v-2.2a1.8 1.8 0 0 1 1.8-1.8h3.2a1.8 1.8 0 0 1 1.8 1.8V39" stroke="#111111" stroke-width="2.4"/>
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M46.2 38.5h9.6a3.2 3.2 0 0 1 3.2 3.2v11.1a3.2 3.2 0 0 1-3.2 3.2h-9.6a3.2 3.2 0 0 1-3.2-3.2V41.7a3.2 3.2 0 0 1 3.2-3.2Zm1.9 2.2a.9.9 0 0 0-.9.9v11.3a.9.9 0 0 0 1.8 0V41.6a.9.9 0 0 0-.9-.9Zm5.8 0a.9.9 0 0 0-.9.9v11.3a.9.9 0 0 0 1.8 0V41.6a.9.9 0 0 0-.9-.9Z" fill="#111111"/>
+  </svg>`;
+  const FARE_TICKET_SVG = `<svg class="fare-ticket-svg" viewBox="0 0 132 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M15 4H117A11 11 0 0 1 128 15V23A9 9 0 0 0 128 41V49A11 11 0 0 1 117 60H15A11 11 0 0 1 4 49V41A9 9 0 0 0 4 23V15A11 11 0 0 1 15 4Z" stroke="#111111" stroke-width="4.2" stroke-linejoin="round"/>
+    <line x1="96" y1="6.5" x2="96" y2="57.5" stroke="#111111" stroke-width="3.6" stroke-linecap="round" stroke-dasharray="4.2 5.2"/>
+    <path fill-rule="evenodd" clip-rule="evenodd" d="M39 10H61A6 6 0 0 1 67 16V34A6 6 0 0 1 61 40H39A6 6 0 0 1 33 34V16A6 6 0 0 1 39 10ZM42.6 13.5H57.4A1.6 1.6 0 0 1 59 15.1A1.6 1.6 0 0 1 57.4 16.7H42.6A1.6 1.6 0 0 1 41 15.1A1.6 1.6 0 0 1 42.6 13.5ZM39 19H46.8A2 2 0 0 1 48.8 21V27.5A2 2 0 0 1 46.8 29.5H39A2 2 0 0 1 37 27.5V21A2 2 0 0 1 39 19ZM53.2 19H61A2 2 0 0 1 63 21V27.5A2 2 0 0 1 61 29.5H53.2A2 2 0 0 1 51.2 27.5V21A2 2 0 0 1 53.2 19ZM39.5 32.2A2.3 2.3 0 1 0 39.5 36.8A2.3 2.3 0 1 0 39.5 32.2ZM60.5 32.2A2.3 2.3 0 1 0 60.5 36.8A2.3 2.3 0 1 0 60.5 32.2Z" fill="#111111"/>
+    <path d="M40.5 42L34.5 53.5M59.5 42L65.5 53.5" stroke="#111111" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M39.2 44.5H60.8M37.4 48H62.6M35.6 51.5H64.4" stroke="#111111" stroke-width="2.2" stroke-linecap="round"/>
+  </svg>`;
+  const REFUND_ICON_SVG = `<svg class="refund-icon-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <g transform="translate(19 44) rotate(-45)">
+      <rect x="-7" y="-4.5" width="14" height="9" rx="2" stroke="#111111" stroke-width="3.2" stroke-linejoin="round"/>
+      <circle cx="-3.4" cy="0" r="1.5" fill="#111111"/>
+    </g>
+    <path d="M21.5 36.5C24 34 26.5 33.8 29.5 34.5H38.5A2.6 2.6 0 0 1 38.5 39.7H31.5" stroke="#111111" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M40.5 34.8L45.5 30.8A2.7 2.7 0 0 1 49.3 34.6L41.2 42.4C39.8 43.7 38.2 44.2 36 44.2H26.5" stroke="#111111" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M28.8 20.2A8.2 8.2 0 1 1 31.8 29.7" stroke="#111111" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M36.5 17.5V28.5M39 19.6C39 18.4 34 18.4 34 20.3C34 22.3 39 22.1 39 24.3C39 26.3 34 26.3 34 25" stroke="#111111" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M50.1 23A13.6 13.6 0 1 0 22.9 24.2" stroke="#111111" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M19.4 21.2L22.9 25L26.8 21.6" stroke="#111111" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="49.7" cy="26.8" r="1.5" fill="#111111"/>
+    <circle cx="48.5" cy="30.2" r="1.5" fill="#111111"/>
+  </svg>`;
   const EMPTY_STATES = {
     fare: {
       code: "₹",
+      iconHtml: FARE_TICKET_SVG,
       title: "No fare calculated yet",
       desc: "Select a train, boarding station, destination, and travel class above—or try a sample route below.",
       samples: [
@@ -154,6 +183,7 @@
     },
     refund: {
       code: "%",
+      iconHtml: REFUND_ICON_SVG,
       title: "Estimate your IRCTC refund",
       desc: "Enter your train, ticket class, and drag the cancellation slider to inspect exact clerkage and cutoff slabs.",
       samples: [
@@ -191,6 +221,7 @@
     },
     trains: {
       code: "⇄",
+      iconHtml: TRAINS_SEAT_SVG,
       title: "Find direct trains & 6-day seat odds",
       desc: "Search any origin and destination pair to compare travel times and expand live class availability.",
       samples: [

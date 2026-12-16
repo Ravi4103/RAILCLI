@@ -805,9 +805,8 @@ input:focus {
 
 .pnr-ticket-svg {
   width: 112px;
-  height: 52px;
+  height: 54px;
   display: block;
-  filter: drop-shadow(0 2px 6px rgba(17, 17, 17, 0.08));
 }
 
 .station-board-svg {
@@ -817,6 +816,24 @@ input:focus {
 }
 
 .live-gps-svg {
+  width: 58px;
+  height: 58px;
+  display: block;
+}
+
+.trains-seat-svg {
+  width: 58px;
+  height: 58px;
+  display: block;
+}
+
+.fare-ticket-svg {
+  width: 112px;
+  height: 54px;
+  display: block;
+}
+
+.refund-icon-svg {
   width: 58px;
   height: 58px;
   display: block;
