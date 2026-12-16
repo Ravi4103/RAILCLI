@@ -113,6 +113,34 @@
   }
 
   /* ---------- EMPTY GHOST STATES ---------- */
+  const PNR_TICKET_SVG = `<svg class="pnr-ticket-svg" viewBox="0 0 132 60" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M9 4H90A4 4 0 0 0 98 4H123A5 5 0 0 0 128 9V25A5 5 0 0 0 128 35V51A5 5 0 0 0 123 56H98A4 4 0 0 0 90 56H9A5 5 0 0 0 4 51V35A5 5 0 0 0 4 25V9A5 5 0 0 0 9 4Z" fill="#F6EFE0" stroke="#111827" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M12.5 8H90V52H12.5A6.5 6.5 0 0 0 8 47.5V37.5A8 8 0 0 0 8 22.5V12.5A6.5 6.5 0 0 0 12.5 8Z" stroke="#111827" stroke-width="0.9" opacity="0.55"/>
+    <path d="M98 8H119.5A6.5 6.5 0 0 0 124 12.5V22.5A8 8 0 0 0 124 37.5V47.5A6.5 6.5 0 0 0 119.5 52H98V8Z" stroke="#111827" stroke-width="0.9" opacity="0.55"/>
+    <line x1="94" y1="10.5" x2="94" y2="49.5" stroke="#111827" stroke-width="2.1" stroke-linecap="round" stroke-dasharray="0.1 4.2"/>
+    <text x="49" y="36.5" text-anchor="middle" font-family="Instrument Sans, Inter, system-ui, sans-serif" font-weight="800" font-size="19" letter-spacing="1.2" fill="#111111">PNR</text>
+  </svg>`;
+  const STATION_BOARD_SVG = `<svg class="station-board-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <rect x="8" y="48" width="12" height="8" rx="1.5" fill="#F8F7F4" stroke="#111111" stroke-width="4" stroke-linejoin="round"/>
+    <rect x="44" y="48" width="12" height="8" rx="1.5" fill="#F8F7F4" stroke="#111111" stroke-width="4" stroke-linejoin="round"/>
+    <path d="M10 48V12a4 4 0 0 1 8 0v29" stroke="#111111" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M54 48V12a4 4 0 0 0-8 0v29" stroke="#111111" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+    <line x1="18" y1="16" x2="46" y2="16" stroke="#111111" stroke-width="4"/>
+    <line x1="18" y1="37" x2="46" y2="37" stroke="#111111" stroke-width="4"/>
+    <path d="M23 22.5h4.5l9 8H41" stroke="#111111" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M23 30.5h4.5l9-8H41" stroke="#111111" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`;
+  const LIVE_GPS_SVG = `<svg class="live-gps-svg" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <path d="M37.4 11.7A21 21 0 0 1 52.3 26.6" stroke="#111111" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M52.3 37.4A21 21 0 0 1 37.4 52.3" stroke="#111111" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M26.6 52.3A21 21 0 0 1 11.7 37.4" stroke="#111111" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M11.7 26.6A21 21 0 0 1 26.6 11.7" stroke="#111111" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="32" y1="6.5" x2="32" y2="15.5" stroke="#111111" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="32" y1="48.5" x2="32" y2="57.5" stroke="#111111" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="6.5" y1="32" x2="15.5" y2="32" stroke="#111111" stroke-width="3.6" stroke-linecap="round"/>
+    <line x1="48.5" y1="32" x2="57.5" y2="32" stroke="#111111" stroke-width="3.6" stroke-linecap="round"/>
+    <path d="M32 22.5L39.5 38.5L32 35.2L24.5 38.5Z" stroke="#111111" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+  </svg>`;
   const EMPTY_STATES = {
     fare: {
       code: "₹",
@@ -135,12 +163,14 @@
     },
     pnr: {
       code: "PNR",
+      iconHtml: PNR_TICKET_SVG,
       title: "Enter a 10-digit PNR number",
       desc: "Check live passenger confirmation status, chart preparation, and coach/berth allocation directly.",
       samples: []
     },
     station: {
       code: "FIDS",
+      iconHtml: STATION_BOARD_SVG,
       title: "Inspect any station departure board",
       desc: "Search by station name or code to view live arrivals, platform signals, and delays.",
       samples: [
@@ -151,6 +181,7 @@
     },
     live: {
       code: "GPS",
+      iconHtml: LIVE_GPS_SVG,
       title: "Track a running train in real time",
       desc: "Enter a 5-digit train number to view its corridor position, next halt ETA, and station-by-station delays.",
       samples: [
@@ -181,8 +212,12 @@
           )
           .join("")}</div>`
       : "";
+    const iconMarkup = cfg.iconHtml
+      ? `<div class="ghost-icon is-ticket">${cfg.iconHtml}</div>`
+      : `<div class="ghost-icon">${esc(cfg.code)}</div>`;
+
     container.innerHTML = `<div class="ghost-empty">
-      <div class="ghost-icon">${esc(cfg.code)}</div>
+      ${iconMarkup}
       <h3>${esc(cfg.title)}</h3>
       <p>${esc(cfg.desc)}</p>
       ${samplesHtml}
